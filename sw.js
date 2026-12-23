@@ -1,6 +1,6 @@
-const CACHE = 'badgemine-pro-v8';
+const CACHE = 'badgemine-pro-v9';
 const ASSETS = [
-  './', 'index.html', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png',
+  './', 'index.html', 'apk-download-shim.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png',
   'ocr/tesseract.min.js',
   'ocr/worker.min.js',
   'ocr/tesseract-core-lstm.wasm.js',

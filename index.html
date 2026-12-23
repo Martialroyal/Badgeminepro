@@ -6380,7 +6380,7 @@ Based on jsqrencode | (C) 2010 tz@execpc.com | GPL v3 License
       });
     }
 
-    const PRO_APP_VERSION = '1.3.1';
+    const PRO_APP_VERSION = '1.3.2';
     const PRO_UPDATE_URL = 'https://martialroyal.github.io/assicoretechnologies/version-pro.json';
     async function checkForUpdates() {
       try {
@@ -7383,23 +7383,49 @@ Based on jsqrencode | (C) 2010 tz@execpc.com | GPL v3 License
     });
     return result;
   }
+  function aiOcrAssetUrl(path) {
+    try {
+      const url = new URL(path, window.location.href);
+      if (url.protocol === 'http:' || url.protocol === 'https:') return url.href;
+    } catch (_) {}
+    return path;
+  }
+  async function aiCreateOcrWorker(onProgress, workerBlobURL) {
+    if (typeof Tesseract === 'undefined') throw new Error('OCR_NON_DISPONIBLE');
+    return Tesseract.createWorker('fra+eng', Tesseract.OEM.LSTM_ONLY, {
+      workerPath: aiOcrAssetUrl('ocr/worker.min.js'),
+      corePath: aiOcrAssetUrl('ocr'),
+      langPath: aiOcrAssetUrl('ocr/langdata'),
+      gzip: false,
+      cacheMethod: 'none',
+      workerBlobURL,
+      logger: message => {
+        if (!onProgress) return;
+        const percent = Math.round((message.progress || 0) * 100);
+        if (message.status === 'recognizing text') onProgress('Lecture du document… ' + percent + ' %');
+        else if (message.status === 'loading tesseract core') onProgress('Initialisation du moteur local…');
+        else if (message.status === 'loading language traineddata') onProgress('Chargement des langues françaises et anglaises…');
+      }
+    });
+  }
   function aiGetWorker(onProgress) {
     if (aiOcrWorker) return Promise.resolve(aiOcrWorker);
     if (aiOcrWorkerPromise) return aiOcrWorkerPromise;
     aiOcrWorkerPromise = (async () => {
-      if (typeof Tesseract === 'undefined') throw new Error('OCR_NON_DISPONIBLE');
-      const worker = await Tesseract.createWorker('fra+eng', Tesseract.OEM.LSTM_ONLY, {
-        workerPath: 'ocr/worker.min.js', corePath: 'ocr', langPath: 'ocr/langdata', gzip: false, workerBlobURL: false,
-        logger: message => {
-          if (!onProgress) return;
-          const percent = Math.round((message.progress || 0) * 100);
-          if (message.status === 'recognizing text') onProgress('Lecture du document… ' + percent + ' %');
-          else if (message.status === 'loading tesseract core') onProgress('Initialisation du moteur local…');
-          else if (message.status === 'loading language traineddata') onProgress('Chargement des langues françaises et anglaises…');
+      let lastError = null;
+      // Capacitor/WebView peut refuser soit le Worker direct, soit son URL Blob.
+      // Les deux modes utilisent uniquement les fichiers locaux de l APPLICATION.
+      for (const useBlob of [false, true]) {
+        try {
+          const worker = await aiCreateOcrWorker(onProgress, useBlob);
+          aiOcrWorker = worker;
+          return worker;
+        } catch (error) {
+          lastError = error;
+          console.warn('BadgeMine Pro : tentative OCR WebView', useBlob ? 'Blob' : 'direct', error);
         }
-      });
-      aiOcrWorker = worker;
-      return worker;
+      }
+      throw lastError || new Error('OCR_NON_DISPONIBLE');
     })().catch(error => { aiOcrWorkerPromise = null; throw error; });
     return aiOcrWorkerPromise;
   }
@@ -7852,7 +7878,9 @@ Based on jsqrencode | (C) 2010 tz@execpc.com | GPL v3 License
     } catch (error) {
       if (aiOcrWorker) { try { await aiOcrWorker.terminate(); } catch (_) {} aiOcrWorker = null; }
       aiOcrWorkerPromise = null;
-      aiSetStatus(error && error.message === 'OCR_NON_DISPONIBLE' ? 'Le moteur OCR local n’est pas chargé. Vérifiez les fichiers ocr.' : 'Extraction impossible. Utilisez une image plus nette ou saisissez les champs manuellement.', 'error');
+      console.error('BadgeMine Pro : échec OCR local', error);
+      const detail = error && error.message && error.message !== 'OCR_NON_DISPONIBLE' ? ' Détail : ' + String(error.message).slice(0, 160) : '';
+      aiSetStatus(error && error.message === 'OCR_NON_DISPONIBLE' ? 'Le moteur OCR local n’est pas chargé. Vérifiez les fichiers ocr.' : 'Extraction impossible. Réessayez ou saisissez les champs manuellement.' + detail, 'error');
     } finally { if (run) run.disabled = false; }
   }
   function aiRenderDocumentResult(result, rawText) {
@@ -7959,5 +7987,6 @@ Based on jsqrencode | (C) 2010 tz@execpc.com | GPL v3 License
   window.addEventListener('beforeunload', () => { aiStopCamera(); if (aiOcrWorker) aiOcrWorker.terminate(); });
   </script>
 
+  <script src="apk-download-shim.js"></script>
 </body>
 </html>
