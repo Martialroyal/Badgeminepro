@@ -1,5 +1,15 @@
-const CACHE = 'badgemine-pro-v2';
-const ASSETS = ['./', 'index.html', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png'];
+const CACHE = 'badgemine-pro-v6';
+const ASSETS = [
+  './', 'index.html', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png',
+  'ocr/tesseract.min.js',
+  'ocr/worker.min.js',
+  'ocr/tesseract-core-lstm.wasm.js',
+  'ocr/tesseract-core-lstm.wasm',
+  'ocr/tesseract-core-simd-lstm.wasm.js',
+  'ocr/tesseract-core-simd-lstm.wasm',
+  'ocr/langdata/eng.traineddata',
+  'ocr/langdata/fra.traineddata'
+];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(ASSETS)));

@@ -369,6 +369,12 @@ Based on jsqrencode | (C) 2010 tz@execpc.com | GPL v3 License
           <span id="header-agent-label" class="max-w-[140px] truncate">Agent non défini</span>
         </button>
 
+        <button onclick="openSecurityModal()" id="header-security-btn" aria-label="Sécurité du compte" class="flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-[#FFC000] border border-slate-700 text-xs font-bold transition">
+          <i data-lucide="shield-check" class="w-3.5 h-3.5"></i>
+        </button>
+        <button onclick="lockApp()" id="header-lock-btn" aria-label="Verrouiller BadgeMine Pro" class="flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-slate-200 border border-slate-700 text-xs font-bold transition">
+          <i data-lucide="lock" class="w-3.5 h-3.5"></i>
+        </button>
         <button onclick="triggerCloudSync(true)" id="cloud-sync-btn" class="flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 text-xs font-bold transition">
           <i data-lucide="cloud-check" class="w-3.5 h-3.5"></i>
           <span id="cloud-sync-text" class="hidden sm:inline">Synchronisé</span>
@@ -411,6 +417,7 @@ Based on jsqrencode | (C) 2010 tz@execpc.com | GPL v3 License
   <!-- Écran de politique d'utilisation / confidentialité au premier lancement -->
   <div id="policy-gate" class="hidden fixed inset-0 bg-slate-950/95 backdrop-blur-md z-50 flex items-center justify-center p-4 overflow-y-auto"></div>
 
+  <script src="ocr/tesseract.min.js"></script>
   <script>
     /* =========================================================================
        1. DICTIONNAIRE MULTILINGUE (FR / EN)
@@ -1039,7 +1046,17 @@ Based on jsqrencode | (C) 2010 tz@execpc.com | GPL v3 License
         pendingSyncCount: 0,
         signedQrEnabled: true,
         kioskLocked: false,
-        kioskPin: '1234'
+        kioskPin: '',
+        kioskPinHash: null,
+        pinHash: null,
+        pinSet: false,
+        whatsapp: '',
+        recoveryHash: null,
+        recoveryFailedAttempts: 0,
+        recoveryLockoutUntil: 0,
+        autoLock: 2,
+        failedAttempts: 0,
+        lockoutUntil: 0
       };
     }
 
@@ -1288,6 +1305,10 @@ Based on jsqrencode | (C) 2010 tz@execpc.com | GPL v3 License
             <label class="block text-xs font-bold text-slate-300 mb-1">Fonction / Poste opérateur</label>
             <input id="f-agent-role" type="text" value="${escapeHtml(ag.role || 'Agent Badge / HSE')}" placeholder="Ex. Responsable Badge & Sécurité" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white outline-none" />
           </div>
+          <div class="rounded-2xl border border-[#FFC000]/30 bg-slate-950 p-3">
+            <p class="mb-2 text-[11px] font-black text-[#FFC000]">Sécurité du compte</p>
+            <button type="button" onclick="closeModal();openSecurityModal()" class="text-xs font-bold text-sky-300 hover:underline">PIN, récupération WhatsApp et verrouillage →</button>
+          </div>
           <div class="flex justify-end gap-2 pt-2">
             <button type="button" onclick="closeModal()" class="px-4 py-2 rounded-xl bg-slate-800 text-xs font-bold text-slate-300">${escapeHtml(t('btn_cancel'))}</button>
             <button type="submit" class="px-5 py-2 rounded-xl bg-[#FFC000] text-slate-950 text-xs font-black">${escapeHtml(t('btn_save'))}</button>
@@ -1447,6 +1468,7 @@ Based on jsqrencode | (C) 2010 tz@execpc.com | GPL v3 License
       state.language = state.language === 'fr' ? 'en' : 'fr';
       await saveState();
       applyTranslations();
+      if (typeof applyProAuthTranslations === 'function') applyProAuthTranslations();
       renderNavigationBar();
       renderActiveScreen();
     }
@@ -3340,13 +3362,14 @@ Based on jsqrencode | (C) 2010 tz@execpc.com | GPL v3 License
           site: parts[2] || comp.defaultSite || '',
           phone: parts[3] || '',
           birthDate: '',
+          birthPlace: '',
           validityDate: parts[4] || '2027-12-31',
           photo: '',
           showMotto: false,
           motto: '',
           showLegalNotice: true,
           customValues: {},
-          confidential: { nationality: '', docType: 'CNI', idNumber: '', issueDate: '', expiryDate: '', scanMode: 'RECTO', rectoScan: '', versoScan: '' },
+          confidential: { nationality: '', docType: 'CNI', idNumber: '', birthCertificateNumber: '', birthPlace: '', issueDate: '', expiryDate: '', scanMode: 'RECTO', rectoScan: '', versoScan: '' },
           archived: false,
           archiveReason: '',
           archivedAt: null,
@@ -3495,7 +3518,7 @@ Based on jsqrencode | (C) 2010 tz@execpc.com | GPL v3 License
       const tpl = emp?.templateId || (compTeams.find(tm => tm.id === emp?.teamId)?.templateId) || 'tpl_gsm';
       const mottoVal = emp ? (typeof emp.motto === 'string' ? emp.motto : '') : '';
       const showMottoVal = emp ? emp.showMotto === true : false;
-      const conf = emp?.confidential || { nationality: '', docType: 'CNI', idNumber: '', issueDate: '', expiryDate: '', scanMode: 'RECTO', rectoScan: '', versoScan: '' };
+      const conf = emp?.confidential || { nationality: '', docType: 'CNI', idNumber: '', birthCertificateNumber: '', birthPlace: '', issueDate: '', expiryDate: '', scanMode: 'RECTO', rectoScan: '', versoScan: '' };
 
       openModal(`
         <div class="p-4 border-b border-slate-800 flex items-center justify-between">
@@ -3559,6 +3582,10 @@ Based on jsqrencode | (C) 2010 tz@execpc.com | GPL v3 License
             <div>
               <label class="block text-xs font-bold text-slate-300 mb-1">Date de naissance</label>
               <input id="f-emp-birth" type="date" value="${escapeHtml(emp?.birthDate || '')}" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white outline-none" />
+            </div>
+            <div>
+              <label class="block text-xs font-bold text-slate-300 mb-1">Lieu de naissance</label>
+              <input id="f-emp-birthplace" type="text" value="${escapeHtml(emp?.birthPlace || '')}" placeholder="Ex. Katiola" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white outline-none" />
             </div>
             <div>
               <label class="block text-xs font-bold text-slate-300 mb-1">Validité</label>
@@ -3630,12 +3657,22 @@ Based on jsqrencode | (C) 2010 tz@execpc.com | GPL v3 License
               <div>
                 <label class="block text-[11px] font-bold text-slate-400 mb-1">Type de pièce</label>
                 <select id="f-conf-type" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-2.5 py-1.5 text-xs text-white outline-none">
-                  ${['CNI', 'Passeport', 'Permis de conduire', 'Carte de séjour', 'Carte consulaire'].map(dt => `<option value="${dt}" ${conf.docType === dt ? 'selected' : ''}>${dt}</option>`).join('')}
+                  ${['CNI', 'Passeport', 'Permis de conduire', 'Carte de séjour', 'Carte consulaire', 'Acte de naissance'].map(dt => `<option value="${dt}" ${conf.docType === dt ? 'selected' : ''}>${dt}</option>`).join('')}
                 </select>
               </div>
               <div>
                 <label class="block text-[11px] font-bold text-slate-400 mb-1">Numéro de pièce</label>
                 <input id="f-conf-num" type="text" value="${escapeHtml(conf.idNumber || '')}" placeholder="N° officiel" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-2.5 py-1.5 text-xs text-white outline-none" />
+              </div>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <div>
+                <label class="block text-[11px] font-bold text-slate-400 mb-1">Lieu de naissance</label>
+                <input id="f-conf-birthplace" type="text" value="${escapeHtml(conf.birthPlace || emp?.birthPlace || '')}" placeholder="Ex. Katiola" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-2.5 py-1.5 text-xs text-white outline-none" />
+              </div>
+              <div>
+                <label class="block text-[11px] font-bold text-slate-400 mb-1">N° acte de naissance</label>
+                <input id="f-conf-cert-num" type="text" value="${escapeHtml(conf.birthCertificateNumber || '')}" placeholder="Facultatif" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-2.5 py-1.5 text-xs text-white outline-none" />
               </div>
             </div>
             <div class="grid grid-cols-2 gap-2">
@@ -3706,6 +3743,7 @@ Based on jsqrencode | (C) 2010 tz@execpc.com | GPL v3 License
       const site = (document.getElementById('f-emp-site')?.value || '').trim() || comp.defaultSite || '';
       const phone = (document.getElementById('f-emp-phone')?.value || '').trim();
       const birthDate = (document.getElementById('f-emp-birth')?.value || '').trim();
+      const birthPlace = (document.getElementById('f-emp-birthplace')?.value || document.getElementById('f-conf-birthplace')?.value || '').trim();
       const validityDate = (document.getElementById('f-emp-valid')?.value || '').trim();
       const isReusable = templateId === 'tpl_4' || Boolean(job?.isReusableNoPhoto);
       const photo = isReusable ? '' : (document.getElementById('f-emp-photo-val')?.value || '');
@@ -3720,6 +3758,8 @@ Based on jsqrencode | (C) 2010 tz@execpc.com | GPL v3 License
         nationality: (document.getElementById('f-conf-nat')?.value || '').trim(),
         docType: document.getElementById('f-conf-type')?.value || 'CNI',
         idNumber: (document.getElementById('f-conf-num')?.value || '').trim(),
+        birthCertificateNumber: (document.getElementById('f-conf-cert-num')?.value || '').trim(),
+        birthPlace,
         issueDate: (document.getElementById('f-conf-issue')?.value || '').trim(),
         expiryDate: (document.getElementById('f-conf-exp')?.value || '').trim(),
         scanMode: versoScan ? 'RECTO_VERSO' : 'RECTO',
@@ -3748,6 +3788,7 @@ Based on jsqrencode | (C) 2010 tz@execpc.com | GPL v3 License
         emp.badgeNumber = rawBNum || computeDefaultBadgeNumber(job, emp.matricule);
         emp.phone = phone;
         emp.birthDate = birthDate;
+        emp.birthPlace = birthPlace;
         emp.validityDate = validityDate;
         emp.photo = photo;
         emp.showMotto = showMotto;
@@ -3787,6 +3828,7 @@ Based on jsqrencode | (C) 2010 tz@execpc.com | GPL v3 License
           site,
           phone,
           birthDate,
+          birthPlace,
           validityDate,
           photo,
           showMotto,
@@ -3935,7 +3977,7 @@ Based on jsqrencode | (C) 2010 tz@execpc.com | GPL v3 License
       if (!ensureAgentPresent()) return;
       const emp = state.employees.find(e => e.id === empId);
       if (!emp) return;
-      const conf = emp.confidential || { nationality: '', docType: 'CNI', idNumber: '', issueDate: '', expiryDate: '', scanMode: 'RECTO', rectoScan: '', versoScan: '' };
+      const conf = emp.confidential || { nationality: '', docType: 'CNI', idNumber: '', birthCertificateNumber: '', birthPlace: '', issueDate: '', expiryDate: '', scanMode: 'RECTO', rectoScan: '', versoScan: '' };
       openModal(`
         <div class="p-4 border-b border-slate-800 flex items-center justify-between">
           <div>
@@ -3953,12 +3995,23 @@ Based on jsqrencode | (C) 2010 tz@execpc.com | GPL v3 License
             <div>
               <label class="block text-xs font-bold text-slate-300 mb-1">Type de pièce</label>
               <select id="c-doctype" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white outline-none">
-                ${['CNI', 'Passeport', 'Permis de conduire', 'Carte de séjour', 'Carte consulaire'].map(dt => `<option value="${dt}" ${conf.docType === dt ? 'selected' : ''}>${dt}</option>`).join('')}
+                ${['CNI', 'Passeport', 'Permis de conduire', 'Carte de séjour', 'Carte consulaire', 'Acte de naissance'].map(dt => `<option value="${dt}" ${conf.docType === dt ? 'selected' : ''}>${dt}</option>`).join('')}
               </select>
             </div>
             <div>
               <label class="block text-xs font-bold text-slate-300 mb-1">Numéro de pièce</label>
               <input id="c-num" type="text" value="${escapeHtml(conf.idNumber || '')}" placeholder="Ex. CI-0012345" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white outline-none" />
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <div>
+              <label class="block text-xs font-bold text-slate-300 mb-1">Lieu de naissance</label>
+              <input id="c-birthplace" type="text" value="${escapeHtml(conf.birthPlace || emp.birthPlace || '')}" placeholder="Ex. Katiola" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white outline-none" />
+            </div>
+            <div>
+              <label class="block text-xs font-bold text-slate-300 mb-1">N° acte de naissance</label>
+              <input id="c-cert-num" type="text" value="${escapeHtml(conf.birthCertificateNumber || '')}" placeholder="Facultatif" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white outline-none" />
             </div>
           </div>
 
@@ -4027,12 +4080,15 @@ Based on jsqrencode | (C) 2010 tz@execpc.com | GPL v3 License
         nationality: (document.getElementById('c-nat')?.value || '').trim(),
         docType: document.getElementById('c-doctype')?.value || 'CNI',
         idNumber: (document.getElementById('c-num')?.value || '').trim(),
+        birthCertificateNumber: (document.getElementById('c-cert-num')?.value || '').trim(),
+        birthPlace: (document.getElementById('c-birthplace')?.value || emp.birthPlace || '').trim(),
         issueDate: (document.getElementById('c-issue')?.value || '').trim(),
         expiryDate: (document.getElementById('c-exp')?.value || '').trim(),
         scanMode: document.getElementById('c-mode')?.value || 'RECTO',
         rectoScan: document.getElementById('c-recto-val')?.value || '',
         versoScan: document.getElementById('c-verso-val')?.value || ''
       };
+      emp.birthPlace = emp.confidential.birthPlace;
       emp.modifiedBy = agent;
       emp.modifiedAt = now;
       await saveState();
@@ -5119,12 +5175,12 @@ Based on jsqrencode | (C) 2010 tz@execpc.com | GPL v3 License
     }
 
     function exitKioskMode() {
-      const pin = window.prompt('Code PIN guérite pour quitter le mode kiosque :');
-      if (pin === null) return;
-      if (String(pin) !== String(state.kioskPin || '1234')) {
-        showToast('Code PIN incorrect. Le mode kiosque reste actif.', 'error');
-        return;
-      }
+      if (typeof openPinPad !== 'function') return;
+      pendingKioskAction = { type: 'exit' };
+      openPinPad('kioskExit');
+    }
+
+    function finishExitKioskMode() {
       kioskActive = false;
       stopKioskCamera();
       const overlay = document.getElementById('kiosk-overlay');
@@ -5148,13 +5204,12 @@ Based on jsqrencode | (C) 2010 tz@execpc.com | GPL v3 License
     }
 
     function reenrollKioskQr(empId, nonceEnc) {
-      const pin = window.prompt('Code PIN guérite requis pour réenregistrer ce badge QR :');
-      if (pin === null) return;
-      if (String(pin) !== String(state.kioskPin || '1234')) {
-        showToast('Code PIN incorrect. Réenregistrement refusé.', 'error');
-        recordAudit('KIOSK_REENROLL_REFUS', '', 'Tentative de réenregistrement QR refusée (PIN invalide).');
-        return;
-      }
+      if (typeof openPinPad !== 'function') return;
+      pendingKioskAction = { empId, nonceEnc };
+      openPinPad('kioskReenroll');
+    }
+
+    function finishReenrollKioskQr(empId, nonceEnc) {
       const emp = state.employees.find(e => e.id === empId);
       if (!emp) return;
       let nonce = '';
@@ -6325,7 +6380,7 @@ Based on jsqrencode | (C) 2010 tz@execpc.com | GPL v3 License
       });
     }
 
-    const PRO_APP_VERSION = '1.2.0';
+    const PRO_APP_VERSION = '1.3.0';
     const PRO_UPDATE_URL = 'https://martialroyal.github.io/assicoretechnologies/version-pro.json';
     async function checkForUpdates() {
       try {
@@ -6667,6 +6722,7 @@ Based on jsqrencode | (C) 2010 tz@execpc.com | GPL v3 License
       initBrandAndPwa();
       syncNetworkBanner();
       applyTranslations();
+      if (typeof applyProAuthTranslations === 'function') applyProAuthTranslations();
       renderNavigationBar();
 
       if (!state.policyAccepted) {
@@ -6678,17 +6734,32 @@ Based on jsqrencode | (C) 2010 tz@execpc.com | GPL v3 License
       handleVerifyHash();
       window.addEventListener('hashchange', handleVerifyHash);
       lucide.createIcons();
+      if (typeof initializeProProtection === 'function') initializeProProtection();
     });
 
     /* =========================================================================
        16. SAUVEGARDE GLOBALE, JOURNAL DE PRÉSENCE & MODE GUÉRITE (PIN)
        ========================================================================= */
     async function exportGlobalBackup() {
+      const backupState = {
+        ...state,
+        pinSet: false,
+        pinHash: null,
+        kioskPinHash: null,
+        kioskPin: '',
+        whatsapp: '',
+        recoveryHash: null,
+        recoveryFailedAttempts: 0,
+        recoveryLockoutUntil: 0,
+        failedAttempts: 0,
+        lockoutUntil: 0
+      };
+      delete backupState.pin;
       const payload = {
         format: 'BADGEMINE_PRO_GLOBAL_BACKUP_V1',
         exportedAt: formatNow(),
         exportedBy: getActiveAgentLabel(),
-        state
+        state: backupState
       };
       const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
       const url = URL.createObjectURL(blob);
@@ -6712,12 +6783,25 @@ Based on jsqrencode | (C) 2010 tz@execpc.com | GPL v3 License
           showToast('Fichier de sauvegarde globale invalide.', 'error');
           return;
         }
-        state = { ...createInitialState(), ...pkg.state };
+        const restoredState = { ...createInitialState(), ...pkg.state };
+        restoredState.pinSet = false;
+        restoredState.pinHash = null;
+        restoredState.kioskPinHash = null;
+        restoredState.kioskPin = '';
+        restoredState.whatsapp = '';
+        restoredState.recoveryHash = null;
+        restoredState.recoveryFailedAttempts = 0;
+        restoredState.recoveryLockoutUntil = 0;
+        restoredState.failedAttempts = 0;
+        restoredState.lockoutUntil = 0;
+        delete restoredState.pin;
+        state = restoredState;
         await saveState();
         updateWorkspaceHeaderUI();
         renderNavigationBar();
         renderActiveScreen();
-        showToast('Sauvegarde globale restaurée avec succès.', 'success');
+        if (typeof initializeProProtection === 'function') initializeProProtection();
+        showToast('Sauvegarde globale restaurée. Créez un nouveau PIN pour protéger l’application.', 'success');
       } catch (_) {
         showToast('Erreur lors de la restauration globale.', 'error');
       }
@@ -6740,5 +6824,684 @@ Based on jsqrencode | (C) 2010 tz@execpc.com | GPL v3 License
     }
 
   </script>
+  <style>
+    #pro-lock-overlay{position:fixed;inset:0;z-index:10000;display:none;align-items:center;justify-content:center;padding:16px;background:rgba(9,13,22,.98);backdrop-filter:blur(12px)}
+    #pro-lock-overlay.show{display:flex}
+    .pro-lock-box{width:350px;max-width:94vw;max-height:94vh;overflow:auto;padding:22px;border:1px solid #334155;border-radius:24px;background:#111827;box-shadow:0 30px 100px rgba(0,0,0,.55);color:#f1f5f9;text-align:center}
+    .pro-lock-ico{font-size:32px;line-height:1}
+    .pro-lock-box h2{margin:10px 0 5px;font-size:20px;font-weight:900}
+    .pro-lock-box p{margin:0;color:#94a3b8;font-size:12px;line-height:1.5}
+    #pinDots{display:flex;justify-content:center;gap:14px;margin:20px 0}
+    #pinDots i{display:inline-block;width:16px;height:16px;border:2px solid #64748b;border-radius:50%}
+    #pinDots i.filled{background:#ffc000;border-color:#ffc000;box-shadow:0 0 14px rgba(255,192,0,.35)}
+    #pinMsg{min-height:22px;margin:0 0 10px!important;color:#fb7185!important;font-weight:800}
+    #keypad{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+    #keypad button{padding:15px 0;border:1px solid #334155;border-radius:15px;background:#0b1220;color:#f1f5f9;cursor:pointer;font-size:22px;font-weight:900}
+    #keypad button:active{background:#ffc000;color:#0f172a}
+    #keypad button:disabled{opacity:.35;cursor:not-allowed}
+    .pro-lock-actions{display:flex;flex-wrap:wrap;justify-content:center;gap:8px;margin-top:14px}
+    .pro-btn{padding:11px 14px;border:1px solid #334155;border-radius:12px;background:#0b1220;color:#f1f5f9;cursor:pointer;font-size:12px;font-weight:800}
+    .pro-btn.primary{border-color:#ffc000;background:#ffc000;color:#0f172a}
+    .pro-btn:hover{border-color:#ffc000}
+    .pro-modal-overlay{position:fixed;inset:0;z-index:10001;display:none;align-items:center;justify-content:center;padding:16px;background:rgba(0,0,0,.9);backdrop-filter:blur(8px)}
+    .pro-modal-overlay.show{display:flex}
+    .pro-modal-overlay .pro-lock-box{text-align:left}
+    .pro-modal-overlay h2{text-align:center}
+    .pro-field{margin:14px 0}
+    .pro-field label{display:block;margin-bottom:6px;color:#cbd5e1;font-size:12px;font-weight:800}
+    .pro-field input{width:100%;padding:13px;border:1px solid #334155;border-radius:12px;background:#0b1220;color:#f1f5f9;font-size:15px;outline:none}
+    .pro-field input:focus{border-color:#ffc000;box-shadow:0 0 0 3px rgba(255,192,0,.12)}
+    .pro-recovery-code{margin:14px 0;padding:14px;border:2px dashed #ffc000;border-radius:14px;color:#ffc000;font:900 23px/1.4 monospace;letter-spacing:2px;text-align:center;user-select:all}
+    .pro-check{display:flex;align-items:flex-start;gap:8px;margin:14px 0;color:#cbd5e1;font-size:12px;line-height:1.5;cursor:pointer}
+    .pro-check input{margin-top:3px;accent-color:#ffc000}
+    .pro-msg{min-height:22px;margin:10px 0!important;color:#fb7185!important;font-weight:700}
+    .pro-security-note{padding:11px;border:1px solid rgba(56,189,248,.45);border-radius:12px;background:rgba(56,189,248,.08);color:#cbd5e1;font-size:12px;line-height:1.5}
+    .pro-shake{animation:pro-shake .4s}
+    @keyframes pro-shake{0%,100%{transform:translateX(0)}20%{transform:translateX(-10px)}40%{transform:translateX(10px)}60%{transform:translateX(-6px)}80%{transform:translateX(6px)}}
+    @media(max-width:480px){.pro-lock-box{padding:18px}#keypad button{padding:14px 0}.pro-recovery-code{font-size:20px}}
+    @media(prefers-reduced-motion:reduce){.pro-shake{animation:none}}
+  </style>
+
+  <div id="pro-lock-overlay" role="dialog" aria-modal="true" aria-labelledby="pinTitle">
+    <div class="pro-lock-box" id="lockBox">
+      <div class="pro-lock-ico" aria-hidden="true">🔒</div>
+      <h2 id="pinTitle"></h2>
+      <p id="pinSub"></p>
+      <div id="pinDots" aria-label="Code PIN"><i></i><i></i><i></i><i></i></div>
+      <p id="pinMsg" role="alert"></p>
+      <div id="keypad">
+        <button type="button" data-k="1">1</button><button type="button" data-k="2">2</button><button type="button" data-k="3">3</button>
+        <button type="button" data-k="4">4</button><button type="button" data-k="5">5</button><button type="button" data-k="6">6</button>
+        <button type="button" data-k="7">7</button><button type="button" data-k="8">8</button><button type="button" data-k="9">9</button>
+        <button type="button" disabled style="visibility:hidden">·</button><button type="button" data-k="0">0</button><button type="button" data-k="del" aria-label="Effacer">⌫</button>
+      </div>
+      <div class="pro-lock-actions">
+        <button type="button" class="pro-btn" id="forgotPinBtn" data-auth-i18n="forgot_pin" onclick="openRecovery()">Mot de passe oublié ?</button>
+        <button type="button" class="pro-btn" id="pinCancelBtn" data-auth-i18n="close" onclick="cancelPinPad()">Fermer</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="accountOverlay" class="pro-modal-overlay" role="dialog" aria-modal="true" aria-labelledby="accountTitle">
+    <div class="pro-lock-box">
+      <h2 id="accountTitle"></h2>
+      <p id="accountSub"></p>
+      <div id="accountForm">
+        <div class="pro-field"><label for="whatsappInput" data-auth-i18n="whatsapp_label">Numéro WhatsApp avec indicatif du pays</label><input id="whatsappInput" inputmode="tel" autocomplete="tel" placeholder="Ex. +225 07 07 07 07 07"></div>
+        <p id="accountCurrent"></p>
+      </div>
+      <div id="recoveryCodeBox" style="display:none">
+        <p data-auth-i18n="recovery_code_sub">Copiez ce code ou envoyez-le par WhatsApp au numéro enregistré.</p>
+        <div class="pro-recovery-code" id="recoveryCodeText"></div>
+        <div class="pro-lock-actions">
+          <button type="button" class="pro-btn" data-auth-i18n="recovery_copy" onclick="copyRecoveryCode()">Copier le code</button>
+          <button type="button" class="pro-btn" data-auth-i18n="recovery_open_wa" onclick="openAccountWhatsApp()">Ouvrir WhatsApp</button>
+        </div>
+        <label class="pro-check"><input id="recoverySaved" type="checkbox"><span data-auth-i18n="recovery_saved">J’ai copié ou envoyé ce code dans WhatsApp</span></label>
+      </div>
+      <p id="accountMsg" class="pro-msg" role="alert"></p>
+      <div class="pro-lock-actions">
+        <button type="button" class="pro-btn primary" id="accountPrimary" onclick="accountPrimary()"></button>
+        <button type="button" class="pro-btn" id="accountCloseBtn" data-auth-i18n="close" onclick="closeAccount()">Fermer</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="recoveryOverlay" class="pro-modal-overlay" role="dialog" aria-modal="true" aria-labelledby="recoveryTitle">
+    <div class="pro-lock-box">
+      <h2 id="recoveryTitle" data-auth-i18n="recovery_title">Mot de passe oublié</h2>
+      <p data-auth-i18n="recovery_sub">Saisissez le code à usage unique que vous avez conservé dans WhatsApp.</p>
+      <p class="pro-security-note" id="recoveryWhatsapp"></p>
+      <div class="pro-field"><label for="recoveryCodeInput" data-auth-i18n="recovery_label">Code de récupération</label><input id="recoveryCodeInput" autocomplete="off" autocapitalize="characters" placeholder="BM-XXXX-XXXX" onkeydown="if(event.key==='Enter')validateRecovery()"></div>
+      <p id="recoveryMsg" class="pro-msg" role="alert"></p>
+      <div class="pro-lock-actions">
+        <button type="button" class="pro-btn primary" data-auth-i18n="recovery_validate" onclick="validateRecovery()">Valider le code</button>
+        <button type="button" class="pro-btn" data-auth-i18n="recovery_open_wa" onclick="openRecoveryWhatsApp()">Ouvrir WhatsApp</button>
+        <button type="button" class="pro-btn" data-auth-i18n="close" onclick="closeRecovery()">Fermer</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+  /* BadgeMine Pro — protection locale identique au modèle BadgeMine Contrôle. */
+  const PRO_AUTH_TEXT = {
+    fr: {
+      lock_title:'Application verrouillée',lock_sub:'Saisissez votre code PIN à 4 chiffres',lock_loading:'Chargement de la protection…',lock_bad:'Code PIN incorrect',
+      lock_setup_title:'Créez votre code PIN',lock_setup_sub:'Choisissez un code à 4 chiffres pour protéger BadgeMine Pro',lock_confirm_title:'Confirmez votre code PIN',lock_confirm_sub:'Saisissez à nouveau les 4 chiffres',
+      lock_change_title:'Changer le code PIN',lock_change_sub:'Saisissez votre code PIN actuel',lock_new_title:'Nouveau code PIN',lock_new_sub:'Choisissez vos 4 nouveaux chiffres',lock_new_confirm_sub:'Confirmez vos 4 nouveaux chiffres',
+      lock_mismatch:'Les codes ne correspondent pas. Recommencé.',lock_locked_out:'Trop d’essais. Réessayez dans {s} s.',pin_changed:'Code PIN modifié.',pin_current_bad:'Code PIN actuel incorrect.',pin_crypto_bad:'La cryptographie n’est pas disponible sur cet appareil.',pin_set_done:'Code PIN créé. Application protégée.',
+      forgot_pin:'Mot de passe oublié ?',change_whatsapp:'Changer le numéro WhatsApp',configure_recovery:'Configurer la récupération WhatsApp',close:'Fermer',
+      whatsapp_label:'Numéro WhatsApp avec indicatif du pays',whatsapp_ph:'Ex. +225 07 07 07 07 07',whatsapp_invalid:'Numéro invalide. Utilisez le format international.',whatsapp_saved:'Numéro WhatsApp et code de récupération enregistrés.',whatsapp_current:'Numéro actuellement enregistré : {n}',whatsapp_change_note:'Le changement exige votre PIN actuel.',
+      recovery_title:'Mot de passe oublié',recovery_sub:'Saisissez le code à usage unique que vous avez conservé dans WhatsApp.',recovery_label:'Code de récupération',recovery_validate:'Valider le code',recovery_invalid:'Code de récupération incorrect.',recovery_unavailable:'Aucun code de récupération n’est configuré. Déverrouillez l’application avec votre PIN puis configurez la récupération WhatsApp.',recovery_attempts:'Trop d’essais. Réessayez dans {s} s.',recovery_open_wa:'Ouvrir WhatsApp',recovery_code_sub:'Copiez ce code ou envoyez-le par WhatsApp au numéro enregistré. Il ne sera plus affiché après validation.',recovery_copy:'Copier le code',recovery_saved:'J’ai copié ou envoyé ce code dans WhatsApp',recovery_code_title:'Conservez votre code de récupération',recovery_issued_sub:'Votre nouveau PIN est enregistré. Créez un nouveau code de récupération à usage unique.',recovery_validated:'Code validé. Choisissez votre nouveau code PIN.',recovery_code_required:'Saisissez le code de récupération.',recovery_saved_required:'Confirmez que vous avez copié ou envoyé le code dans WhatsApp.',recovery_code_copied:'Code copié.',recovery_wa_open:'WhatsApp ouvert. Conservez le message pour récupérer votre code.',
+      account_setup_title:'Configuration WhatsApp',account_setup_sub:'Enregistrez votre numéro avec l’indicatif du pays pour récupérer votre PIN si nécessaire.',account_change_title:'Changer le numéro WhatsApp',account_change_sub:'Le nouveau numéro recevra le prochain code de récupération.',account_recovery_title:'Configurer la récupération WhatsApp',account_recovery_sub:'Créez un code à usage unique à conserver dans WhatsApp.',account_generate:'Générer le code de récupération',account_finish:'Terminer l’enregistrement',
+      security_title:'Sécurité du compte',security_sub:'Protégez l’accès à BadgeMine Pro et au mode kiosque.',security_change_pin:'Changer le code PIN',security_change_whatsapp:'Changer le numéro WhatsApp',security_configure_recovery:'Configurer la récupération WhatsApp',security_forgot:'Mot de passe oublié ?',security_lock:'Verrouiller l’application',security_autolock:'Verrouillage automatique',autolock_1:'1 minute',autolock_2:'2 minutes',autolock_5:'5 minutes',autolock_10:'10 minutes',autolock_never:'Jamais',no_data:'Non renseigné',
+      kiosk_pin_title:'PIN du mode kiosque',kiosk_pin_sub:'Saisissez le même code PIN que pour BadgeMine Pro.',kiosk_exit_success:'Mode kiosque désactivé.',kiosk_reenroll_success:'Badge réenregistré avec le PIN validé.'
+    },
+    en: {
+      lock_title:'Application locked',lock_sub:'Enter your 4-digit PIN',lock_loading:'Loading protection…',lock_bad:'Incorrect PIN',
+      lock_setup_title:'Create your PIN',lock_setup_sub:'Choose a 4-digit code to protect BadgeMine Pro',lock_confirm_title:'Confirm your PIN',lock_confirm_sub:'Enter the 4 digits again',
+      lock_change_title:'Change PIN',lock_change_sub:'Enter your current PIN',lock_new_title:'New PIN',lock_new_sub:'Choose your 4 new digits',lock_new_confirm_sub:'Confirm your 4 new digits',
+      lock_mismatch:'The codes do not match. Try again.',lock_locked_out:'Too many attempts. Try again in {s} s.',pin_changed:'PIN changed.',pin_current_bad:'Current PIN is incorrect.',pin_crypto_bad:'Cryptography is unavailable on this device.',pin_set_done:'PIN created. The application is protected.',
+      forgot_pin:'Forgot password?',change_whatsapp:'Change WhatsApp number',configure_recovery:'Configure WhatsApp recovery',close:'Close',
+      whatsapp_label:'WhatsApp number with country code',whatsapp_ph:'E.g. +225 07 07 07 07 07',whatsapp_invalid:'Invalid number. Use the international format.',whatsapp_saved:'WhatsApp number and recovery code saved.',whatsapp_current:'Current number: {n}',whatsapp_change_note:'Changing requires your current PIN.',
+      recovery_title:'Forgot password',recovery_sub:'Enter the one-time code you kept in WhatsApp.',recovery_label:'Recovery code',recovery_validate:'Validate code',recovery_invalid:'Incorrect recovery code.',recovery_unavailable:'No recovery code is configured. Unlock with your PIN and configure WhatsApp recovery.',recovery_attempts:'Too many attempts. Try again in {s} s.',recovery_open_wa:'Open WhatsApp',recovery_code_sub:'Copy this code or send it by WhatsApp to the registered number. It will not be shown again.',recovery_copy:'Copy code',recovery_saved:'I copied or sent this code in WhatsApp',recovery_code_title:'Keep your recovery code',recovery_issued_sub:'Your new PIN is saved. Create a new one-time recovery code.',recovery_validated:'Code validated. Choose your new PIN.',recovery_code_required:'Enter the recovery code.',recovery_saved_required:'Confirm that you copied or sent the code in WhatsApp.',recovery_code_copied:'Code copied.',recovery_wa_open:'WhatsApp opened. Keep the message to recover your code.',
+      account_setup_title:'WhatsApp setup',account_setup_sub:'Register your number with its country code to recover your PIN.',account_change_title:'Change WhatsApp number',account_change_sub:'The new number will receive the next recovery code.',account_recovery_title:'Configure WhatsApp recovery',account_recovery_sub:'Create a one-time code to keep in WhatsApp.',account_generate:'Generate recovery code',account_finish:'Finish setup',
+      security_title:'Account security',security_sub:'Protect access to BadgeMine Pro and kiosk mode.',security_change_pin:'Change PIN',security_change_whatsapp:'Change WhatsApp number',security_configure_recovery:'Configure WhatsApp recovery',security_forgot:'Forgot password?',security_lock:'Lock application',security_autolock:'Automatic lock',autolock_1:'1 minute',autolock_2:'2 minutes',autolock_5:'5 minutes',autolock_10:'10 minutes',autolock_never:'Never',no_data:'Not set',
+      kiosk_pin_title:'Kiosk PIN',kiosk_pin_sub:'Enter the same PIN as BadgeMine Pro.',kiosk_exit_success:'Kiosk mode disabled.',kiosk_reenroll_success:'Badge re-registered with the validated PIN.'
+    }
+  };
+  let pinCtx = null, accountCtx = null, recoveryCtx = null, lastActivity = Date.now(), pendingKioskAction = null, proResumeKiosk = false;
+  const PIN_ITERATIONS = 120000;
+  function authT(key, variables) {
+    const lang = state.language === 'en' ? 'en' : 'fr';
+    let value = (PRO_AUTH_TEXT[lang] && PRO_AUTH_TEXT[lang][key]) || PRO_AUTH_TEXT.fr[key] || key;
+    Object.keys(variables || {}).forEach(name => { value = value.replace(new RegExp('\\{' + name + '\\}', 'g'), variables[name]); });
+    return value;
+  }
+  function toast(message, type) { showToast(message, type || 'info'); }
+  function applyProAuthTranslations() {
+    document.querySelectorAll('[data-auth-i18n]').forEach(element => { element.textContent = authT(element.dataset.authI18n); });
+    const whatsappInput = document.getElementById('whatsappInput');
+    if (whatsappInput) whatsappInput.placeholder = authT('whatsapp_ph');
+    if (pinCtx) updatePinPad();
+  }
+  function currentAuthTarget() { return state; }
+  function pinRecord(target) { return target && (target.pinHash || target.kioskPinHash) || null; }
+  function legacyPin(target) { return target && (target.pin || target.kioskPin) || ''; }
+  function recoveryRecord(target) { return target && target.recoveryHash || null; }
+  function whatsappFor(target) { return target && target.whatsapp || ''; }
+  function startupPinMode() { return pinRecord(currentAuthTarget()) || legacyPin(currentAuthTarget()) ? 'lock' : 'setup'; }
+  function lockoutRemaining() { return Math.max(0, Math.ceil((state.lockoutUntil - Date.now()) / 1000)); }
+  function clearPinFailure() { state.failedAttempts = 0; state.lockoutUntil = 0; }
+  function authB64(bytes) { let value = ''; const list = new Uint8Array(bytes); for (let i = 0; i < list.length; i++) value += String.fromCharCode(list[i]); return btoa(value); }
+  function authUnB64(value) { const text = atob(String(value || '')), bytes = new Uint8Array(text.length); for (let i = 0; i < text.length; i++) bytes[i] = text.charCodeAt(i); return bytes; }
+  async function hashSecret(secret, salt, iterations) {
+    if (!window.crypto || !crypto.subtle || !crypto.getRandomValues) throw new Error('crypto_unavailable');
+    const saltBytes = salt ? authUnB64(salt) : crypto.getRandomValues(new Uint8Array(16));
+    const rounds = Math.max(10000, Math.min(1000000, parseInt(iterations, 10) || PIN_ITERATIONS));
+    const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(String(secret)), 'PBKDF2', false, ['deriveBits']);
+    const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', salt: saltBytes, iterations: rounds, hash: 'SHA-256' }, key, 256);
+    return { v: 1, salt: authB64(saltBytes), hash: authB64(new Uint8Array(bits)), iterations: rounds };
+  }
+  async function verifySecret(secret, record) {
+    if (!record || !record.salt || !record.hash) return false;
+    const candidate = await hashSecret(secret, record.salt, record.iterations);
+    return candidate.hash === record.hash;
+  }
+  async function setPin(target, pin) {
+    if (!/^\d{4}$/.test(String(pin))) throw new Error('invalid_pin');
+    const record = await hashSecret(String(pin), null, PIN_ITERATIONS);
+    target.pinHash = record;
+    target.kioskPinHash = record;
+    target.pinSet = true;
+    delete target.pin;
+    delete target.kioskPin;
+  }
+  async function verifyPin(target, pin) {
+    const record = pinRecord(target);
+    if (record) return verifySecret(String(pin), record);
+    const legacy = legacyPin(target);
+    if (legacy && String(pin) === legacy) { await setPin(target, String(pin)); return true; }
+    return false;
+  }
+  function generateRecoveryCode() {
+    if (!window.crypto || !crypto.getRandomValues) throw new Error('crypto_unavailable');
+    const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789', bytes = crypto.getRandomValues(new Uint8Array(8));
+    let raw = ''; for (const byte of bytes) raw += alphabet[byte % alphabet.length];
+    return 'BM-' + raw.slice(0, 4) + '-' + raw.slice(4);
+  }
+  function normalizeRecoveryCode(value) { return String(value || '').toUpperCase().replace(/[^A-Z0-9]/g, ''); }
+  async function setRecovery(target, code) { target.recoveryHash = await hashSecret(normalizeRecoveryCode(code), null, PIN_ITERATIONS); }
+  function normalizeWhatsapp(value) { let number = String(value || '').trim().replace(/[\s().-]/g, ''); if (number && !number.startsWith('+')) number = '+' + number; return /^\+[1-9]\d{7,14}$/.test(number) ? number : ''; }
+  function whatsappDigits(value) { return String(value || '').replace(/\D/g, ''); }
+  function openPinPad(mode) {
+    if (['change', 'whatsapp', 'recoverySetup'].includes(mode) && startupPinMode() === 'setup') mode = 'setup';
+    pinCtx = { mode, step: 0, value: '', first: '', busy: false };
+    document.getElementById('pro-lock-overlay').classList.add('show');
+    applyProAuthTranslations();
+    updatePinPad();
+  }
+  function closePinPad() { document.getElementById('pro-lock-overlay').classList.remove('show'); pinCtx = null; document.getElementById('pinMsg').textContent = ''; }
+  function cancelPinPad() { if (pinCtx && ['change', 'whatsapp', 'recoverySetup'].includes(pinCtx.mode)) closePinPad(); }
+  function lockApp() {
+    proResumeKiosk = typeof kioskActive !== 'undefined' && kioskActive;
+    if (typeof stopQrCameraScanner === 'function') stopQrCameraScanner();
+    if (proResumeKiosk && typeof stopKioskCamera === 'function') stopKioskCamera();
+    if (typeof closeModal === 'function') closeModal();
+    openPinPad(startupPinMode());
+  }
+  function resumeProKiosk() {
+    if (!proResumeKiosk) return;
+    proResumeKiosk = false;
+    if (typeof kioskActive !== 'undefined' && kioskActive && typeof startKioskCamera === 'function') startKioskCamera();
+  }
+  function updatePinPad() {
+    const context = pinCtx; if (!context) return;
+    let title = '', subtitle = '';
+    if (context.mode === 'loading') { title = authT('lock_title'); subtitle = authT('lock_loading'); }
+    else if (context.mode === 'lock') { title = authT('lock_title'); subtitle = authT('lock_sub'); }
+    else if (context.mode === 'kioskExit' || context.mode === 'kioskReenroll') { title = authT('kiosk_pin_title'); subtitle = authT('kiosk_pin_sub'); }
+    else if (context.mode === 'setup') { title = context.step === 0 ? authT('lock_setup_title') : authT('lock_confirm_title'); subtitle = context.step === 0 ? authT('lock_setup_sub') : authT('lock_confirm_sub'); }
+    else if (context.mode === 'change') { title = authT('lock_change_title'); subtitle = context.step === 0 ? authT('lock_change_sub') : context.step === 1 ? authT('lock_new_title') : authT('lock_new_confirm_sub'); }
+    else if (context.mode === 'recover') { title = context.step === 0 ? authT('lock_new_title') : authT('lock_confirm_title'); subtitle = context.step === 0 ? authT('lock_new_sub') : authT('lock_confirm_sub'); }
+    else if (context.mode === 'whatsapp') { title = authT('change_whatsapp'); subtitle = authT('lock_change_sub'); }
+    else if (context.mode === 'recoverySetup') { title = authT('configure_recovery'); subtitle = authT('lock_change_sub'); }
+    document.getElementById('pinTitle').textContent = title;
+    document.getElementById('pinSub').textContent = subtitle;
+    document.getElementById('forgotPinBtn').style.display = context.mode === 'lock' ? 'inline-block' : 'none';
+    document.getElementById('pinCancelBtn').style.display = ['change', 'whatsapp', 'recoverySetup'].includes(context.mode) ? 'inline-block' : 'none';
+    renderDots(); updatePinMsg();
+  }
+  function renderDots() { const length = pinCtx ? pinCtx.value.length : 0; document.querySelectorAll('#pinDots i').forEach((dot, index) => dot.classList.toggle('filled', index < length)); }
+  function updatePinMsg() {
+    const context = pinCtx; if (!context) return;
+    const remaining = lockoutRemaining(), message = document.getElementById('pinMsg');
+    if (remaining > 0) message.textContent = authT('lock_locked_out').replace('{s}', remaining);
+    document.querySelectorAll('#keypad button[data-k]').forEach(button => { button.disabled = remaining > 0 || context.busy || context.mode === 'loading'; });
+  }
+  function pinPress(key) {
+    if (!pinCtx || pinCtx.busy || pinCtx.mode === 'loading') return;
+    lastActivity = Date.now();
+    if (lockoutRemaining() > 0) { updatePinMsg(); return; }
+    if (key === 'del') { pinCtx.value = pinCtx.value.slice(0, -1); renderDots(); return; }
+    if (pinCtx.value.length >= 4) return;
+    document.getElementById('pinMsg').textContent = '';
+    pinCtx.value += key; renderDots();
+    if (pinCtx.value.length === 4) setTimeout(pinSubmit, 180);
+  }
+  function pinShake() { const box = document.getElementById('lockBox'); box.classList.remove('pro-shake'); void box.offsetWidth; box.classList.add('pro-shake'); }
+  function pinError(context, key) { if (pinCtx === context) { context.value = ''; renderDots(); pinShake(); document.getElementById('pinMsg').textContent = authT(key); } }
+  function handlePinFailure(context) {
+    state.failedAttempts = (state.failedAttempts || 0) + 1;
+    if (state.failedAttempts >= 5) { state.lockoutUntil = Date.now() + 30000; state.failedAttempts = 0; }
+    saveState(); pinError(context, lockoutRemaining() > 0 ? 'lock_locked_out' : 'lock_bad');
+    if (lockoutRemaining() > 0) document.getElementById('pinMsg').textContent = authT('lock_locked_out').replace('{s}', lockoutRemaining());
+  }
+  async function pinSubmit() {
+    const context = pinCtx; if (!context || context.busy) return;
+    const value = context.value; context.busy = true; updatePinMsg();
+    try {
+      if (context.mode === 'lock' || context.mode === 'kioskExit' || context.mode === 'kioskReenroll') {
+        const hadLegacy = !pinRecord(state) && Boolean(legacyPin(state));
+        const ok = await verifyPin(state, value);
+        if (!ok) { handlePinFailure(context); return; }
+        clearPinFailure(); await saveState();
+        const action = pendingKioskAction;
+        if (context.mode === 'lock') {
+          closePinPad(); lastActivity = Date.now(); resumeProKiosk();
+          if (hadLegacy || !recoveryRecord(state)) openAccount('setupRecovery');
+        } else {
+          closePinPad(); pendingKioskAction = null;
+          if (context.mode === 'kioskExit') finishExitKioskMode();
+          else if (action) finishReenrollKioskQr(action.empId, action.nonceEnc);
+        }
+      } else if (context.mode === 'setup') {
+        if (context.step === 0) { context.first = value; context.step = 1; context.value = ''; updatePinPad(); }
+        else if (value === context.first) { await setPin(state, value); clearPinFailure(); await saveState(); openAccount('setup'); }
+        else { context.step = 0; context.value = ''; context.first = ''; updatePinPad(); pinShake(); document.getElementById('pinMsg').textContent = authT('lock_mismatch'); }
+      } else if (context.mode === 'change') {
+        if (context.step === 0) {
+          const ok = await verifyPin(state, value);
+          if (ok) { context.step = 1; context.value = ''; updatePinPad(); } else pinError(context, 'pin_current_bad');
+        } else if (context.step === 1) { context.first = value; context.step = 2; context.value = ''; updatePinPad(); }
+        else if (value === context.first) { await setPin(state, value); await saveState(); closePinPad(); toast(authT('pin_changed'), 'success'); }
+        else { context.step = 1; context.value = ''; context.first = ''; updatePinPad(); pinShake(); document.getElementById('pinMsg').textContent = authT('lock_mismatch'); }
+      } else if (context.mode === 'recover') {
+        if (context.step === 0) { context.first = value; context.step = 1; context.value = ''; updatePinPad(); }
+        else if (value === context.first) { await setPin(state, value); clearPinFailure(); await saveState(); closePinPad(); openAccount('issued'); toast(authT('recovery_validated'), 'success'); }
+        else { context.step = 0; context.value = ''; context.first = ''; updatePinPad(); pinShake(); document.getElementById('pinMsg').textContent = authT('lock_mismatch'); }
+      } else if (context.mode === 'whatsapp' || context.mode === 'recoverySetup') {
+        const ok = await verifyPin(state, value);
+        if (ok) { const mode = context.mode; closePinPad(); openAccount(mode === 'whatsapp' ? 'whatsapp' : 'setupRecovery'); }
+        else pinError(context, 'pin_current_bad');
+      }
+    } catch (_) { if (pinCtx === context) document.getElementById('pinMsg').textContent = authT('pin_crypto_bad'); }
+    finally { if (pinCtx === context) { context.busy = false; updatePinMsg(); } }
+  }
+
+  function openAccount(mode) {
+    accountCtx = { mode, step: 'form', whatsapp: whatsappFor(state), code: '', busy: false };
+    if (mode === 'issued') { accountCtx.step = 'code'; accountCtx.code = generateRecoveryCode(); }
+    document.getElementById('accountOverlay').classList.add('show');
+    applyProAuthTranslations(); renderAccount();
+  }
+  function closeAccount() {
+    const context = accountCtx;
+    if (context && ['setup', 'issued'].includes(context.mode)) return;
+    document.getElementById('accountOverlay').classList.remove('show'); accountCtx = null;
+    if (pinCtx) closePinPad(); resumeProKiosk();
+  }
+  function renderAccount() {
+    const context = accountCtx; if (!context) return;
+    const form = context.step === 'form', issued = context.mode === 'issued';
+    const titles = { setup: authT('account_setup_title'), change: authT('account_change_title'), whatsapp: authT('account_change_title'), setupRecovery: authT('account_recovery_title'), issued: authT('recovery_code_title') };
+    const subtitles = { setup: authT('account_setup_sub'), change: authT('account_change_sub') + ' ' + authT('whatsapp_change_note'), whatsapp: authT('account_change_sub') + ' ' + authT('whatsapp_change_note'), setupRecovery: authT('account_recovery_sub'), issued: authT('recovery_issued_sub') };
+    document.getElementById('accountTitle').textContent = titles[context.mode] || titles.setup;
+    document.getElementById('accountSub').textContent = subtitles[context.mode] || subtitles.setup;
+    document.getElementById('accountForm').style.display = form ? 'block' : 'none';
+    document.getElementById('recoveryCodeBox').style.display = form ? 'none' : 'block';
+    document.getElementById('whatsappInput').value = context.whatsapp || '';
+    document.getElementById('accountCurrent').textContent = context.whatsapp ? authT('whatsapp_current').replace('{n}', context.whatsapp) : '';
+    document.getElementById('recoveryCodeText').textContent = context.code || '';
+    document.getElementById('recoverySaved').checked = false;
+    document.getElementById('accountMsg').textContent = '';
+    document.getElementById('accountPrimary').textContent = form ? authT('account_generate') : authT('account_finish');
+    document.getElementById('accountCloseBtn').style.display = ['setup', 'issued'].includes(context.mode) ? 'none' : 'inline-block';
+  }
+  async function accountPrimary() {
+    const context = accountCtx; if (!context || context.busy) return;
+    context.busy = true;
+    try {
+      if (context.step === 'form') {
+        const number = normalizeWhatsapp(document.getElementById('whatsappInput').value);
+        if (!number) { document.getElementById('accountMsg').textContent = authT('whatsapp_invalid'); return; }
+        context.whatsapp = number; context.code = generateRecoveryCode(); context.step = 'code'; renderAccount(); return;
+      }
+      if (!document.getElementById('recoverySaved').checked) { document.getElementById('accountMsg').textContent = authT('recovery_saved_required'); return; }
+      const number = normalizeWhatsapp(context.whatsapp || whatsappFor(state));
+      if (!number) { document.getElementById('accountMsg').textContent = authT('whatsapp_invalid'); return; }
+      await setRecovery(state, context.code);
+      state.whatsapp = number;
+      if (context.mode === 'setup') state.pinSet = true;
+      await saveState();
+      document.getElementById('accountOverlay').classList.remove('show'); accountCtx = null;
+      if (pinCtx) closePinPad();
+      toast(context.mode === 'setup' ? authT('pin_set_done') : authT('whatsapp_saved'), 'success');
+      if (typeof renderActiveScreen === 'function') renderActiveScreen(); resumeProKiosk();
+    } catch (_) { document.getElementById('accountMsg').textContent = authT('pin_crypto_bad'); }
+    finally { if (accountCtx === context) context.busy = false; }
+  }
+  async function copyRecoveryCode() {
+    const code = accountCtx && accountCtx.code; if (!code) return;
+    try { await navigator.clipboard.writeText(code); toast(authT('recovery_code_copied'), 'success'); }
+    catch (_) { const area = document.createElement('textarea'); area.value = code; document.body.appendChild(area); area.select(); try { document.execCommand('copy'); toast(authT('recovery_code_copied'), 'success'); } catch (__) { toast(code, 'info'); } area.remove(); }
+  }
+  function openAccountWhatsApp() {
+    const context = accountCtx; if (!context || !context.code) return;
+    const number = normalizeWhatsapp(context.whatsapp); if (!number) { document.getElementById('accountMsg').textContent = authT('whatsapp_invalid'); return; }
+    const message = 'BadgeMine Pro — code de récupération : ' + context.code;
+    window.open('https://wa.me/' + whatsappDigits(number) + '?text=' + encodeURIComponent(message), '_blank'); toast(authT('recovery_wa_open'), 'info');
+  }
+  function openRecovery() {
+    if (!recoveryRecord(state)) { toast(authT('recovery_unavailable'), 'error'); return; }
+    recoveryCtx = { failed: state.recoveryFailedAttempts || 0, lockoutUntil: state.recoveryLockoutUntil || 0, busy: false };
+    document.getElementById('recoveryWhatsapp').textContent = authT('whatsapp_current').replace('{n}', whatsappFor(state) || authT('no_data'));
+    document.getElementById('recoveryCodeInput').value = ''; document.getElementById('recoveryMsg').textContent = '';
+    document.getElementById('recoveryOverlay').classList.add('show');
+  }
+  function closeRecovery() { document.getElementById('recoveryOverlay').classList.remove('show'); recoveryCtx = null; }
+  function recoveryRemaining() { return recoveryCtx ? Math.max(0, Math.ceil((recoveryCtx.lockoutUntil - Date.now()) / 1000)) : 0; }
+  async function validateRecovery() {
+    const context = recoveryCtx; if (!context || context.busy) return;
+    const remaining = recoveryRemaining(); if (remaining > 0) { document.getElementById('recoveryMsg').textContent = authT('recovery_attempts').replace('{s}', remaining); return; }
+    const code = document.getElementById('recoveryCodeInput').value.trim(); if (!code) { document.getElementById('recoveryMsg').textContent = authT('recovery_code_required'); return; }
+    context.busy = true;
+    try {
+      const ok = await verifySecret(normalizeRecoveryCode(code), recoveryRecord(state));
+      if (ok) {
+        document.getElementById('recoveryOverlay').classList.remove('show'); recoveryCtx = null;
+        clearPinFailure(); state.recoveryFailedAttempts = 0; state.recoveryLockoutUntil = 0; await saveState();
+        openPinPad('recover'); toast(authT('recovery_validated'), 'success');
+      } else {
+        context.failed++; if (context.failed >= 5) { context.lockoutUntil = Date.now() + 30000; context.failed = 0; }
+        state.recoveryFailedAttempts = context.failed; state.recoveryLockoutUntil = context.lockoutUntil; await saveState();
+        document.getElementById('recoveryMsg').textContent = context.lockoutUntil > Date.now() ? authT('recovery_attempts').replace('{s}', recoveryRemaining()) : authT('recovery_invalid');
+      }
+    } catch (_) { document.getElementById('recoveryMsg').textContent = authT('pin_crypto_bad'); }
+    finally { if (recoveryCtx === context) context.busy = false; }
+  }
+  function openRecoveryWhatsApp() {
+    const number = normalizeWhatsapp(whatsappFor(state)); if (!number) return;
+    window.open('https://wa.me/' + whatsappDigits(number) + '?text=' + encodeURIComponent('BadgeMine Pro — demande de code de récupération'), '_blank');
+  }
+  function changeProAutoLock(value) { state.autoLock = parseInt(value, 10) || 0; lastActivity = Date.now(); saveState(); }
+  function openSecurityModal() {
+    if (startupPinMode() === 'setup' || !state.pinSet) { openPinPad(startupPinMode()); return; }
+    const current = whatsappFor(state) || authT('no_data');
+    openModal(`
+      <div class="p-4 border-b border-slate-800 flex items-center justify-between"><div><h3 class="font-black text-base text-white">${authT('security_title')}</h3><p class="text-[11px] text-[#FFC000]">${authT('security_sub')}</p></div><button onclick="closeModal()" class="p-2 rounded-xl bg-slate-800 text-slate-300"><i data-lucide="x" class="w-4 h-4"></i></button></div>
+      <div class="p-4 space-y-3">
+        <p class="pro-security-note">${authT('whatsapp_current').replace('{n}', current)}</p>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+          <button class="pro-btn" onclick="closeModal();openPinPad('change')">${authT('security_change_pin')}</button>
+          <button class="pro-btn" onclick="closeModal();openPinPad('whatsapp')">${authT('security_change_whatsapp')}</button>
+          <button class="pro-btn" onclick="closeModal();openPinPad('recoverySetup')">${authT('security_configure_recovery')}</button>
+          <button class="pro-btn" onclick="closeModal();openRecovery()">${authT('security_forgot')}</button>
+        </div>
+        <div class="pro-field"><label for="proAutoLock">${authT('security_autolock')}</label><select id="proAutoLock" onchange="changeProAutoLock(this.value)" class="w-full p-3 rounded-xl bg-slate-950 border border-slate-700 text-white"><option value="1">${authT('autolock_1')}</option><option value="2">${authT('autolock_2')}</option><option value="5">${authT('autolock_5')}</option><option value="10">${authT('autolock_10')}</option><option value="0">${authT('autolock_never')}</option></select></div>
+        <button class="pro-btn primary w-full" onclick="closeModal();lockApp()">${authT('security_lock')}</button>
+      </div>`);
+    const select = document.getElementById('proAutoLock'); if (select) select.value = String(state.autoLock == null ? 2 : state.autoLock);
+  }
+  function initializeProProtection() {
+    applyProAuthTranslations(); lastActivity = Date.now(); openPinPad(startupPinMode());
+  }
+  document.querySelectorAll('#keypad button[data-k]').forEach(button => button.addEventListener('click', () => pinPress(button.getAttribute('data-k'))));
+  setInterval(() => {
+    if (pinCtx) { updatePinMsg(); return; }
+    if (accountCtx || recoveryCtx) return;
+    const modalOpen = document.getElementById('modal-backdrop') && !document.getElementById('modal-backdrop').classList.contains('hidden');
+    if (!modalOpen && state.autoLock > 0 && Date.now() - lastActivity > state.autoLock * 60000) lockApp();
+  }, 1000);
+  document.addEventListener('pointerdown', () => { lastActivity = Date.now(); });
+  document.addEventListener('keydown', () => { lastActivity = Date.now(); });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) lastActivity = Date.now(); });
+  </script>
+
+  <style>
+    #pro-ai-doc-panel .ai-doc-status{min-height:20px;font-size:11px;line-height:1.45}
+    #pro-ai-doc-panel .ai-doc-status.error{color:#fb7185}
+    #pro-ai-doc-panel .ai-doc-status.success{color:#6ee7b7}
+    #pro-ai-doc-panel .ai-doc-status.busy{color:#c4b5fd}
+    #pro-ai-doc-panel pre{max-height:180px;overflow:auto;white-space:pre-wrap;word-break:break-word;font-size:10px;color:#cbd5e1}
+  </style>
+  <script>
+  /* Assistant IA local des pièces d'identité — extraction sur demande, validation agent obligatoire. */
+  let aiOcrWorker = null, aiOcrWorkerPromise = null, aiDocSession = 0, aiDocState = null;
+  function aiSetStatus(message, type) {
+    const element = document.getElementById('ai-doc-status');
+    if (!element) return;
+    element.textContent = message || '';
+    element.className = 'ai-doc-status text-slate-400 ' + (type || '');
+  }
+  function aiClean(value) { return String(value || '').replace(/\s+/g, ' ').replace(/^[-–—:;. ]+|[-–—:;. ]+$/g, '').trim(); }
+  function aiLabelValue(text, labels) {
+    const lines = String(text || '').split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+    for (let index = 0; index < lines.length; index += 1) {
+      const line = lines[index];
+      for (const label of labels) {
+        const plain = label.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+        const variants = [...new Set([label, label.replace(/[’‘`]/g, "'"), plain, plain.replace(/[’‘`]/g, "'")])];
+        for (const variant of variants) {
+          const escaped = variant.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+          const inline = new RegExp('^' + escaped + '\\s*[:\\-]\\s*(.+)$', 'i');
+          const loose = new RegExp('^' + escaped + '\\s+(.+)$', 'i');
+          const exact = new RegExp('^' + escaped + '\\s*[:\\-]?\\s*$', 'i');
+          const match = line.match(inline) || line.match(loose);
+          if (match && aiClean(match[1])) return aiClean(match[1]);
+          if (exact.test(line) && lines[index + 1]) return aiClean(lines[index + 1]);
+        }
+      }
+    }
+    return '';
+  }
+  function aiNormalizeDate(value) {
+    const text = aiClean(value);
+    if (!text) return '';
+    let match = text.match(/\b(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{4})\b/);
+    if (match) return aiValidDate(match[3], match[2], match[1]);
+    match = text.match(/\b(\d{4})[\/.-](\d{1,2})[\/.-](\d{1,2})\b/);
+    if (match) return aiValidDate(match[1], match[2], match[3]);
+    const months = { janvier: 1, fevrier: 2, février: 2, mars: 3, avril: 4, mai: 5, juin: 6, juillet: 7, aout: 8, août: 8, septembre: 9, octobre: 10, novembre: 11, decembre: 12, décembre: 12, january: 1, february: 2, march: 3, april: 4, may: 5, june: 6, july: 7, august: 8, september: 9, october: 10, november: 11, december: 12 };
+    const monthNames = Object.keys(months).join('|');
+    match = text.match(new RegExp('\\b(\\d{1,2})(?:er)?\\s+(' + monthNames + ')\\s+(\\d{4})\\b', 'i'));
+    if (match) return aiValidDate(match[3], months[match[2].toLowerCase()], match[1]);
+    match = text.match(new RegExp('\\b(' + monthNames + ')\\s+(\\d{1,2}),?\\s+(\\d{4})\\b', 'i'));
+    if (match) return aiValidDate(match[3], months[match[1].toLowerCase()], match[2]);
+    return '';
+  }
+  function aiValidDate(year, month, day) {
+    const y = Number(year), m = Number(month), d = Number(day);
+    if (!y || !m || !d || m < 1 || m > 12 || d < 1 || d > 31) return '';
+    const date = new Date(Date.UTC(y, m - 1, d));
+    if (date.getUTCFullYear() !== y || date.getUTCMonth() !== m - 1 || date.getUTCDate() !== d) return '';
+    return y + '-' + String(m).padStart(2, '0') + '-' + String(d).padStart(2, '0');
+  }
+  function aiParseDocument(text, docType, confidence) {
+    const result = {
+      lastName: aiClean(aiLabelValue(text, ['NOM DE FAMILLE', 'LAST NAME', 'SURNAME', 'NOM'])),
+      firstName: aiClean(aiLabelValue(text, ['PRÉNOM(S)', 'PRENOM(S)', 'PRÉNOM', 'PRENOM', 'FIRST NAME', 'GIVEN NAME'])),
+      birthDate: aiNormalizeDate(aiLabelValue(text, ['DATE DE NAISSANCE', 'DATE NAISSANCE', 'NE LE', 'BORN', 'DATE OF BIRTH', 'BIRTH DATE'])),
+      birthPlace: aiClean(aiLabelValue(text, ['LIEU DE NAISSANCE', 'PLACE OF BIRTH', 'NE À', 'NE A'])),
+      nationality: aiClean(aiLabelValue(text, ['NATIONALITÉ', 'NATIONALITY', 'NAT'])) ,
+      idNumber: aiClean(aiLabelValue(text, ['NUMÉRO DE PIÈCE', 'NUMERO DE PIECE', 'N° PIÈCE', 'N° PIECE', 'PIÈCE N°', 'PIECE N°', 'DOCUMENT NUMBER', 'ID NUMBER', 'CARTE N°', 'N° CARTE'])),
+      certificateNumber: aiClean(aiLabelValue(text, ['N° ACTE', 'NUMÉRO D’ACTE', 'NUMERO D\'ACTE', 'ACTE N°', 'CERTIFICATE NUMBER', 'BIRTH CERTIFICATE'])),
+      issueDate: aiNormalizeDate(aiLabelValue(text, ['DATE D’ÉMISSION', 'DATE D\'EMISSION', 'DATE DE DÉLIVRANCE', 'DATE DELIVRANCE', 'ISSUE DATE', 'DATE OF ISSUE'])),
+      expiryDate: aiNormalizeDate(aiLabelValue(text, ['DATE D’EXPIRATION', 'DATE D\'EXPIRATION', 'DATE D’EXPIRATION', 'EXPIRY DATE', 'EXPIRATION DATE', 'VALID UNTIL', 'VALABLE JUSQU’AU', 'VALABLE JUSQU\'AU'])),
+      confidence: Math.round(Number(confidence) || 0)
+    };
+    if (!result.idNumber) {
+      const match = String(text || '').match(/\b((?:CI|CNI|PP|DL|RS|CC)[- ]?[A-Z0-9][A-Z0-9-]{4,})\b/i);
+      if (match) result.idNumber = match[1].toUpperCase();
+    }
+    if (docType === 'Acte de naissance' && !result.certificateNumber) result.certificateNumber = result.idNumber;
+    if (docType === 'Acte de naissance' && !result.idNumber) result.idNumber = result.certificateNumber;
+    result.lastName = result.lastName ? result.lastName.toUpperCase() : '';
+    result.idNumber = result.idNumber ? result.idNumber.toUpperCase() : '';
+    result.certificateNumber = result.certificateNumber ? result.certificateNumber.toUpperCase() : '';
+    return result;
+  }
+  function aiGetWorker(onProgress) {
+    if (aiOcrWorker) return Promise.resolve(aiOcrWorker);
+    if (aiOcrWorkerPromise) return aiOcrWorkerPromise;
+    aiOcrWorkerPromise = (async () => {
+      if (typeof Tesseract === 'undefined') throw new Error('OCR_NON_DISPONIBLE');
+      const worker = await Tesseract.createWorker('fra+eng', Tesseract.OEM.LSTM_ONLY, {
+        workerPath: 'ocr/worker.min.js',
+        corePath: 'ocr',
+        langPath: 'ocr/langdata',
+        gzip: false,
+        workerBlobURL: false,
+        logger: message => {
+          if (!onProgress) return;
+          const percent = Math.round((message.progress || 0) * 100);
+          if (message.status === 'recognizing text') onProgress('Lecture du document… ' + percent + ' %');
+          else if (message.status === 'loading tesseract core') onProgress('Initialisation du moteur local…');
+          else if (message.status === 'loading language traineddata') onProgress('Chargement des langues françaises et anglaises…');
+        }
+      });
+      aiOcrWorker = worker;
+      return worker;
+    })().catch(error => { aiOcrWorkerPromise = null; throw error; });
+    return aiOcrWorkerPromise;
+  }
+  async function handleAiDocumentFile(event) {
+    const file = event.target.files && event.target.files[0];
+    event.target.value = '';
+    if (!file || !aiDocState) return;
+    const session = aiDocState.session;
+    aiSetStatus('Préparation de la capture…', 'busy');
+    try {
+      const dataUri = await compressImageFile(file, 1400, 0.9);
+      if (session !== aiDocSession || !aiDocState) return;
+      aiDocState.dataUri = dataUri;
+      aiDocState.result = null;
+      const preview = document.getElementById('ai-doc-preview');
+      if (preview) { preview.src = dataUri; preview.classList.remove('hidden'); }
+      const run = document.getElementById('ai-doc-run');
+      if (run) run.disabled = false;
+      const result = document.getElementById('ai-doc-result');
+      if (result) result.classList.add('hidden');
+      aiSetStatus('Capture prête. Vérifiez la netteté puis lancez l’extraction.', 'busy');
+    } catch (_) { aiSetStatus('Impossible de charger cette image.', 'error'); }
+  }
+  async function runAiDocumentExtraction() {
+    if (!aiDocState || !aiDocState.dataUri) { aiSetStatus('Choisissez d’abord une capture de document.', 'error'); return; }
+    const session = aiDocState.session;
+    const run = document.getElementById('ai-doc-run');
+    if (run) run.disabled = true;
+    aiSetStatus('Initialisation de l’OCR local…', 'busy');
+    try {
+      const worker = await aiGetWorker(message => { if (session === aiDocSession) aiSetStatus(message, 'busy'); });
+      aiSetStatus('Lecture du document…', 'busy');
+      const { data } = await worker.recognize(aiDocState.dataUri);
+      if (session !== aiDocSession || !aiDocState) return;
+      const result = aiParseDocument(data.text || '', aiDocState.docType, data.confidence);
+      aiDocState.result = result;
+      aiDocState.rawText = data.text || '';
+      aiRenderDocumentResult(result, data.text || '');
+    } catch (error) {
+      if (aiOcrWorker) { try { await aiOcrWorker.terminate(); } catch (_) {} aiOcrWorker = null; }
+      aiOcrWorkerPromise = null;
+      aiSetStatus(error && error.message === 'OCR_NON_DISPONIBLE' ? 'Le moteur OCR local n’est pas chargé. Vérifiez les fichiers ocr.' : 'Extraction impossible. Utilisez une image plus nette ou saisissez les champs manuellement.', 'error');
+    } finally { if (run) run.disabled = false; }
+  }
+  function aiRenderDocumentResult(result, rawText) {
+    const container = document.getElementById('ai-doc-result');
+    if (!container) return;
+    const values = {
+      'ai-last-name': result.lastName, 'ai-first-name': result.firstName, 'ai-birth-date': result.birthDate,
+      'ai-birth-place': result.birthPlace, 'ai-nationality': result.nationality, 'ai-id-number': result.idNumber,
+      'ai-certificate-number': result.certificateNumber, 'ai-issue-date': result.issueDate, 'ai-expiry-date': result.expiryDate
+    };
+    Object.keys(values).forEach(id => { const input = document.getElementById(id); if (input && values[id]) input.value = values[id]; });
+    const raw = document.getElementById('ai-doc-raw'); if (raw) raw.textContent = rawText || 'Aucun texte lisible.';
+    container.classList.remove('hidden');
+    const apply = document.getElementById('ai-doc-apply'); if (apply) apply.disabled = false;
+    aiSetStatus('Extraction terminée — confiance OCR : ' + result.confidence + ' %. Vérifiez chaque champ avant application.', 'success');
+  }
+  function aiApplyDocumentResult() {
+    if (!aiDocState || !aiDocState.result) return;
+    const confirmation = document.getElementById('ai-doc-confirmed');
+    if (!confirmation || !confirmation.checked) { aiSetStatus('Cochez la case de validation avant d’appliquer les informations.', 'error'); return; }
+    const result = aiDocState.result;
+    const setValue = (id, value) => { const element = document.getElementById(id); if (element && value) element.value = value; };
+    const isEmployeeForm = Boolean(document.getElementById('f-emp-last'));
+    if (isEmployeeForm) {
+      setValue('f-emp-last', result.lastName); setValue('f-emp-first', result.firstName); setValue('f-emp-birth', result.birthDate); setValue('f-emp-birthplace', result.birthPlace);
+    }
+    setValue(document.getElementById('c-nat') ? 'c-nat' : 'f-conf-nat', result.nationality);
+    setValue(document.getElementById('c-num') ? 'c-num' : 'f-conf-num', result.idNumber);
+    setValue(document.getElementById('c-issue') ? 'c-issue' : 'f-conf-issue', result.issueDate);
+    setValue(document.getElementById('c-exp') ? 'c-exp' : 'f-conf-exp', result.expiryDate);
+    setValue(document.getElementById('c-birthplace') ? 'c-birthplace' : 'f-conf-birthplace', result.birthPlace);
+    setValue(document.getElementById('c-cert-num') ? 'c-cert-num' : 'f-conf-cert-num', result.certificateNumber);
+    const typeSelect = document.getElementById(document.getElementById('c-doctype') ? 'c-doctype' : 'f-conf-type');
+    if (typeSelect && aiDocState.docType) {
+      const option = Array.from(typeSelect.options).find(item => item.value === aiDocState.docType);
+      if (option) typeSelect.value = aiDocState.docType;
+    }
+    const side = aiDocState.side || 'RECTO';
+    if (!isEmployeeForm && side === 'VERSO') {
+      const mode = document.getElementById('c-mode');
+      if (mode) mode.value = 'RECTO_VERSO';
+      const versoWrap = document.getElementById('c-verso-wrap');
+      if (versoWrap) versoWrap.classList.remove('hidden');
+    }
+    const scanInput = document.getElementById(isEmployeeForm ? (side === 'VERSO' ? 'f-conf-verso-val' : 'f-conf-recto-val') : (side === 'VERSO' ? 'c-verso-val' : 'c-recto-val'));
+    const preview = document.getElementById(isEmployeeForm ? (side === 'VERSO' ? 'f-conf-verso-prev' : 'f-conf-recto-prev') : (side === 'VERSO' ? 'c-verso-prev' : 'c-recto-prev'));
+    if (scanInput && aiDocState.dataUri) scanInput.value = aiDocState.dataUri;
+    if (preview && aiDocState.dataUri) preview.src = aiDocState.dataUri;
+    aiSetStatus('Informations appliquées aux champs. Vérifiez le formulaire puis enregistrez-le.', 'success');
+  }
+  function enhanceAiDocumentPanel(form) {
+    if (!form || form.querySelector('#pro-ai-doc-panel')) return;
+    aiDocSession += 1;
+    aiDocState = { session: aiDocSession, dataUri: '', docType: 'CNI', side: 'RECTO', result: null, rawText: '' };
+    const panel = document.createElement('div');
+    panel.id = 'pro-ai-doc-panel';
+    panel.className = 'bg-slate-950 border border-violet-500/40 rounded-2xl p-3 space-y-3';
+    panel.innerHTML = `
+      <div class="flex items-center justify-between gap-2">
+        <span class="text-xs font-black text-violet-300 flex items-center gap-1.5"><i data-lucide="scan-line" class="w-4 h-4"></i> Assistant IA des pièces d’identité</span>
+        <span class="px-2 py-0.5 rounded-full bg-violet-500/15 text-[9px] font-black text-violet-300">LOCAL</span>
+      </div>
+      <p class="text-[10px] text-slate-400 leading-relaxed">Sur demande de l’agent : capturez une pièce, lancez l’OCR local, contrôlez le texte puis validez avant de remplir les champs. Aucune image n’est envoyée à un serveur.</p>
+      <div class="grid grid-cols-2 gap-2">
+        <div><label class="block text-[10px] font-bold text-slate-400 mb-1">Type de document</label><select id="ai-doc-type" onchange="if(aiDocState)aiDocState.docType=this.value" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-2 py-2 text-xs text-white">${['CNI', 'Passeport', 'Permis de conduire', 'Carte de séjour', 'Carte consulaire', 'Acte de naissance'].map(type => `<option value="${type}">${type}</option>`).join('')}</select></div>
+        <div><label class="block text-[10px] font-bold text-slate-400 mb-1">Côté de la capture</label><select id="ai-doc-side" onchange="if(aiDocState)aiDocState.side=this.value" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-2 py-2 text-xs text-white"><option value="RECTO">Recto</option><option value="VERSO">Verso</option></select></div>
+      </div>
+      <div class="flex flex-wrap gap-2">
+        <label class="cursor-pointer px-3 py-2 rounded-xl bg-slate-800 text-[11px] font-bold text-white">Galerie<input id="ai-doc-file" type="file" accept="image/*" onchange="handleAiDocumentFile(event)" class="hidden" /></label>
+        <label class="cursor-pointer px-3 py-2 rounded-xl bg-slate-800 text-[11px] font-bold text-white">Caméra<input id="ai-doc-camera" type="file" accept="image/*" capture="environment" onchange="handleAiDocumentFile(event)" class="hidden" /></label>
+        <button id="ai-doc-run" type="button" disabled onclick="runAiDocumentExtraction()" class="px-3 py-2 rounded-xl bg-violet-500 disabled:opacity-40 text-[11px] font-black text-white">Extraire les informations</button>
+      </div>
+      <img id="ai-doc-preview" alt="Aperçu du document" class="hidden w-full max-h-52 object-contain rounded-xl bg-slate-900 border border-slate-800" />
+      <p id="ai-doc-status" class="ai-doc-status text-slate-400" role="status" aria-live="polite"></p>
+      <div id="ai-doc-result" class="hidden space-y-3">
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+          <div><label class="block text-[10px] font-bold text-slate-400 mb-1">Nom extrait</label><input id="ai-last-name" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 text-xs text-white" /></div>
+          <div><label class="block text-[10px] font-bold text-slate-400 mb-1">Prénom(s) extrait(s)</label><input id="ai-first-name" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 text-xs text-white" /></div>
+          <div><label class="block text-[10px] font-bold text-slate-400 mb-1">Date de naissance</label><input id="ai-birth-date" type="date" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 text-xs text-white" /></div>
+          <div><label class="block text-[10px] font-bold text-slate-400 mb-1">Lieu de naissance</label><input id="ai-birth-place" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 text-xs text-white" /></div>
+          <div><label class="block text-[10px] font-bold text-slate-400 mb-1">Nationalité</label><input id="ai-nationality" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 text-xs text-white" /></div>
+          <div><label class="block text-[10px] font-bold text-slate-400 mb-1">Numéro de pièce</label><input id="ai-id-number" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 text-xs text-white" /></div>
+          <div><label class="block text-[10px] font-bold text-slate-400 mb-1">N° d’acte de naissance</label><input id="ai-certificate-number" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 text-xs text-white" /></div>
+          <div><label class="block text-[10px] font-bold text-slate-400 mb-1">Date de délivrance</label><input id="ai-issue-date" type="date" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 text-xs text-white" /></div>
+          <div><label class="block text-[10px] font-bold text-slate-400 mb-1">Date d’expiration</label><input id="ai-expiry-date" type="date" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 text-xs text-white" /></div>
+        </div>
+        <details><summary class="text-[11px] font-bold text-sky-300 cursor-pointer">Consulter le texte OCR brut</summary><pre id="ai-doc-raw" class="mt-2 p-2 rounded-lg bg-slate-900"></pre></details>
+        <label class="flex items-start gap-2 text-[11px] text-slate-300 cursor-pointer"><input id="ai-doc-confirmed" type="checkbox" class="mt-0.5 accent-violet-400" /><span>J’ai vérifié les informations extraites et j’autorise leur application aux champs du formulaire.</span></label>
+        <button id="ai-doc-apply" type="button" disabled onclick="aiApplyDocumentResult()" class="w-full px-3 py-2 rounded-xl bg-emerald-500 disabled:opacity-40 text-[11px] font-black text-slate-950">Appliquer après validation de l’agent</button>
+      </div>`;
+    const submit = form.querySelector('button[type="submit"]');
+    const actions = submit ? submit.parentElement : null;
+    form.insertBefore(panel, actions || null);
+    if (window.lucide && lucide.createIcons) lucide.createIcons({ root: panel });
+  }
+  function setupAiDocumentObserver() {
+    const box = document.getElementById('modal-box');
+    if (!box) return;
+    const observer = new MutationObserver(() => {
+      const form = box.querySelector('form');
+      if (!form || form.querySelector('#pro-ai-doc-panel')) return;
+      if (form.querySelector('#f-emp-last') || form.querySelector('#c-nat')) enhanceAiDocumentPanel(form);
+    });
+    observer.observe(box, { childList: true, subtree: true });
+  }
+  setupAiDocumentObserver();
+  window.addEventListener('beforeunload', () => { if (aiOcrWorker) aiOcrWorker.terminate(); });
+  </script>
+
 </body>
 </html>
