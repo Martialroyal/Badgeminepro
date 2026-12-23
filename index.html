@@ -6380,7 +6380,7 @@ Based on jsqrencode | (C) 2010 tz@execpc.com | GPL v3 License
       });
     }
 
-    const PRO_APP_VERSION = '1.3.0';
+    const PRO_APP_VERSION = '1.3.1';
     const PRO_UPDATE_URL = 'https://martialroyal.github.io/assicoretechnologies/version-pro.json';
     async function checkForUpdates() {
       try {
@@ -6654,6 +6654,7 @@ Based on jsqrencode | (C) 2010 tz@execpc.com | GPL v3 License
        15. MODALES, SYNCHRONISATION & INITIALISATION
        ========================================================================= */
     function openModal(innerHtml) {
+      if (typeof aiStopCamera === 'function') aiStopCamera();
       const backdrop = document.getElementById('modal-backdrop');
       const box = document.getElementById('modal-box');
       if (!backdrop || !box) return;
@@ -6663,6 +6664,7 @@ Based on jsqrencode | (C) 2010 tz@execpc.com | GPL v3 License
     }
 
     function closeModal() {
+      if (typeof aiStopCamera === 'function') aiStopCamera();
       const backdrop = document.getElementById('modal-backdrop');
       const box = document.getElementById('modal-box');
       if (backdrop) backdrop.classList.add('hidden');
@@ -7088,8 +7090,15 @@ Based on jsqrencode | (C) 2010 tz@execpc.com | GPL v3 License
         clearPinFailure(); await saveState();
         const action = pendingKioskAction;
         if (context.mode === 'lock') {
+          if (hadLegacy) {
+            closePinPad();
+            pinCtx = { mode: 'change', step: 1, value: '', first: '', busy: false };
+            document.getElementById('pro-lock-overlay').classList.add('show');
+            applyProAuthTranslations(); updatePinPad();
+            return;
+          }
           closePinPad(); lastActivity = Date.now(); resumeProKiosk();
-          if (hadLegacy || !recoveryRecord(state)) openAccount('setupRecovery');
+          if (!recoveryRecord(state)) openAccount('setupRecovery');
         } else {
           closePinPad(); pendingKioskAction = null;
           if (context.mode === 'kioskExit') finishExitKioskMode();
@@ -7104,7 +7113,7 @@ Based on jsqrencode | (C) 2010 tz@execpc.com | GPL v3 License
           const ok = await verifyPin(state, value);
           if (ok) { context.step = 1; context.value = ''; updatePinPad(); } else pinError(context, 'pin_current_bad');
         } else if (context.step === 1) { context.first = value; context.step = 2; context.value = ''; updatePinPad(); }
-        else if (value === context.first) { await setPin(state, value); await saveState(); closePinPad(); toast(authT('pin_changed'), 'success'); }
+        else if (value === context.first) { await setPin(state, value); await saveState(); closePinPad(); toast(authT('pin_changed'), 'success'); if (!recoveryRecord(state)) openAccount('setupRecovery'); }
         else { context.step = 1; context.value = ''; context.first = ''; updatePinPad(); pinShake(); document.getElementById('pinMsg').textContent = authT('lock_mismatch'); }
       } else if (context.mode === 'recover') {
         if (context.step === 0) { context.first = value; context.step = 1; context.value = ''; updatePinPad(); }
@@ -7216,7 +7225,7 @@ Based on jsqrencode | (C) 2010 tz@execpc.com | GPL v3 License
   }
   function changeProAutoLock(value) { state.autoLock = parseInt(value, 10) || 0; lastActivity = Date.now(); saveState(); }
   function openSecurityModal() {
-    if (startupPinMode() === 'setup' || !state.pinSet) { openPinPad(startupPinMode()); return; }
+    if (startupPinMode() === 'setup') { openPinPad(startupPinMode()); return; }
     const current = whatsappFor(state) || authT('no_data');
     openModal(`
       <div class="p-4 border-b border-slate-800 flex items-center justify-between"><div><h3 class="font-black text-base text-white">${authT('security_title')}</h3><p class="text-[11px] text-[#FFC000]">${authT('security_sub')}</p></div><button onclick="closeModal()" class="p-2 rounded-xl bg-slate-800 text-slate-300"><i data-lucide="x" class="w-4 h-4"></i></button></div>
@@ -7256,8 +7265,10 @@ Based on jsqrencode | (C) 2010 tz@execpc.com | GPL v3 License
     #pro-ai-doc-panel pre{max-height:180px;overflow:auto;white-space:pre-wrap;word-break:break-word;font-size:10px;color:#cbd5e1}
   </style>
   <script>
-  /* Assistant IA local des pièces d'identité — extraction sur demande, validation agent obligatoire. */
-  let aiOcrWorker = null, aiOcrWorkerPromise = null, aiDocSession = 0, aiDocState = null;
+  /* Assistant IA local des pièces d'identité — capture, optimisation et lecture recto/verso. */
+  let aiOcrWorker = null, aiOcrWorkerPromise = null, aiDocSession = 0, aiDocState = null, aiCameraStream = null;
+  const AI_FIELD_KEYS = ['lastName', 'firstName', 'birthDate', 'birthPlace', 'nationality', 'idNumber', 'certificateNumber', 'issueDate', 'expiryDate'];
+  const AI_AUTO_FILL_THRESHOLD = 68;
   function aiSetStatus(message, type) {
     const element = document.getElementById('ai-doc-status');
     if (!element) return;
@@ -7297,7 +7308,7 @@ Based on jsqrencode | (C) 2010 tz@execpc.com | GPL v3 License
     match = text.match(new RegExp('\\b(\\d{1,2})(?:er)?\\s+(' + monthNames + ')\\s+(\\d{4})\\b', 'i'));
     if (match) return aiValidDate(match[3], months[match[2].toLowerCase()], match[1]);
     match = text.match(new RegExp('\\b(' + monthNames + ')\\s+(\\d{1,2}),?\\s+(\\d{4})\\b', 'i'));
-    if (match) return aiValidDate(match[3], months[match[1].toLowerCase()], match[2]);
+    if (match) return aiValidDate(match[1], months[match[1].toLowerCase()], match[2]);
     return '';
   }
   function aiValidDate(year, month, day) {
@@ -7307,28 +7318,69 @@ Based on jsqrencode | (C) 2010 tz@execpc.com | GPL v3 License
     if (date.getUTCFullYear() !== y || date.getUTCMonth() !== m - 1 || date.getUTCDate() !== d) return '';
     return y + '-' + String(m).padStart(2, '0') + '-' + String(d).padStart(2, '0');
   }
-  function aiParseDocument(text, docType, confidence) {
+  function aiFieldConfidence(key, value, overall) {
+    const base = Math.max(0, Math.min(100, Math.round(Number(overall) || 0)));
+    if (!value) return 0;
+    let confidence = base;
+    if (['birthDate', 'issueDate', 'expiryDate'].includes(key)) confidence = base >= 45 ? Math.min(98, base + 4) : Math.round(base * 0.45);
+    else if (['idNumber', 'certificateNumber'].includes(key)) confidence = /[A-Z0-9]{5,}/i.test(value) ? Math.min(98, base + 3) : Math.round(base * 0.55);
+    else if (['lastName', 'firstName'].includes(key)) confidence = String(value).trim().length >= 2 ? Math.min(98, base + 2) : Math.round(base * 0.5);
+    return Math.max(0, Math.min(100, confidence));
+  }
+  function aiNormalizeIdentifier(value) {
+    return aiClean(value).toUpperCase().replace(/^CIL(?=[- ]?\d)/, 'CI').replace(/^CN1(?=[- ]?\d)/, 'CNI');
+  }
+  function aiParseDocument(text, docType, confidence, side = 'RECTO') {
+    const overall = Math.round(Number(confidence) || 0);
     const result = {
-      lastName: aiClean(aiLabelValue(text, ['NOM DE FAMILLE', 'LAST NAME', 'SURNAME', 'NOM'])),
-      firstName: aiClean(aiLabelValue(text, ['PRÉNOM(S)', 'PRENOM(S)', 'PRÉNOM', 'PRENOM', 'FIRST NAME', 'GIVEN NAME'])),
+      lastName: aiClean(aiLabelValue(text, ['NOM DE FAMILLE', 'LAST NAME', 'SURNAME', 'FAMILY NAME', 'NOM'])),
+      firstName: aiClean(aiLabelValue(text, ['PRÉNOM(S)', 'PRENOM(S)', 'PRÉNOM', 'PRENOM', 'PRÉNOMS', 'FIRST NAME', 'GIVEN NAME'])),
       birthDate: aiNormalizeDate(aiLabelValue(text, ['DATE DE NAISSANCE', 'DATE NAISSANCE', 'NE LE', 'BORN', 'DATE OF BIRTH', 'BIRTH DATE'])),
-      birthPlace: aiClean(aiLabelValue(text, ['LIEU DE NAISSANCE', 'PLACE OF BIRTH', 'NE À', 'NE A'])),
-      nationality: aiClean(aiLabelValue(text, ['NATIONALITÉ', 'NATIONALITY', 'NAT'])) ,
-      idNumber: aiClean(aiLabelValue(text, ['NUMÉRO DE PIÈCE', 'NUMERO DE PIECE', 'N° PIÈCE', 'N° PIECE', 'PIÈCE N°', 'PIECE N°', 'DOCUMENT NUMBER', 'ID NUMBER', 'CARTE N°', 'N° CARTE'])),
-      certificateNumber: aiClean(aiLabelValue(text, ['N° ACTE', 'NUMÉRO D’ACTE', 'NUMERO D\'ACTE', 'ACTE N°', 'CERTIFICATE NUMBER', 'BIRTH CERTIFICATE'])),
-      issueDate: aiNormalizeDate(aiLabelValue(text, ['DATE D’ÉMISSION', 'DATE D\'EMISSION', 'DATE DE DÉLIVRANCE', 'DATE DELIVRANCE', 'ISSUE DATE', 'DATE OF ISSUE'])),
-      expiryDate: aiNormalizeDate(aiLabelValue(text, ['DATE D’EXPIRATION', 'DATE D\'EXPIRATION', 'DATE D’EXPIRATION', 'EXPIRY DATE', 'EXPIRATION DATE', 'VALID UNTIL', 'VALABLE JUSQU’AU', 'VALABLE JUSQU\'AU'])),
-      confidence: Math.round(Number(confidence) || 0)
+      birthPlace: aiClean(aiLabelValue(text, ['LIEU DE NAISSANCE', 'PLACE OF BIRTH', 'CITY OF BIRTH', 'NE À', 'NE A'])),
+      nationality: aiClean(aiLabelValue(text, ['NATIONALITÉ', 'NATIONALITY', 'NAT'])),
+      idNumber: aiClean(aiLabelValue(text, ['NUMÉRO DE PIÈCE', 'NUMERO DE PIECE', 'N° PIÈCE', 'N° PIECE', 'PIÈCE N°', 'PIECE N°', 'DOCUMENT NUMBER', 'ID NUMBER', 'CARTE N°', 'N° CARTE', 'NUMÉRO DE CARTE', 'NUMERO DE CARTE', 'N° DOCUMENT'])),
+      certificateNumber: aiClean(aiLabelValue(text, ['N° ACTE', 'NUMÉRO D’ACTE', 'NUMERO D’ACTE', "NUMÉRO D'ACTE", "NUMERO D'ACTE", 'ACTE N°', 'CERTIFICATE NUMBER', 'BIRTH CERTIFICATE'])),
+      issueDate: aiNormalizeDate(aiLabelValue(text, ['DATE D’ÉMISSION', "DATE D'ÉMISSION", 'DATE D\'EMISSION', 'DATE DE DÉLIVRANCE', 'DATE DE DELIVRANCE', 'ISSUE DATE', 'DATE OF ISSUE'])),
+      expiryDate: aiNormalizeDate(aiLabelValue(text, ['DATE D’EXPIRATION', "DATE D'EXPIRATION", 'DATE D\'EXPIRATION', 'EXPIRY DATE', 'EXPIRATION DATE', 'VALID UNTIL', 'VALABLE JUSQU’AU', "VALABLE JUSQU'AU"])),
+      confidence: overall, fieldConfidence: {}, fieldSource: {}, conflicts: []
     };
     if (!result.idNumber) {
-      const match = String(text || '').match(/\b((?:CI|CNI|PP|DL|RS|CC)[- ]?[A-Z0-9][A-Z0-9-]{4,})\b/i);
+      const match = String(text || '').match(/\b((?:CI|CNI|CIL|PP|DL|RS|CC)[- ]?[A-Z0-9][A-Z0-9-]{4,})\b/i);
       if (match) result.idNumber = match[1].toUpperCase();
     }
     if (docType === 'Acte de naissance' && !result.certificateNumber) result.certificateNumber = result.idNumber;
     if (docType === 'Acte de naissance' && !result.idNumber) result.idNumber = result.certificateNumber;
     result.lastName = result.lastName ? result.lastName.toUpperCase() : '';
-    result.idNumber = result.idNumber ? result.idNumber.toUpperCase() : '';
-    result.certificateNumber = result.certificateNumber ? result.certificateNumber.toUpperCase() : '';
+    result.idNumber = result.idNumber ? aiNormalizeIdentifier(result.idNumber) : '';
+    result.certificateNumber = result.certificateNumber ? aiNormalizeIdentifier(result.certificateNumber) : '';
+    AI_FIELD_KEYS.forEach(key => {
+      result.fieldConfidence[key] = aiFieldConfidence(key, result[key], overall);
+      result.fieldSource[key] = result[key] ? side : '';
+    });
+    return result;
+  }
+  function aiMergeDocumentResults(pages) {
+    const valid = pages.filter(page => page && page.result);
+    if (!valid.length) return null;
+    const result = { confidence: Math.round(valid.reduce((sum, page) => sum + (Number(page.result.confidence) || 0), 0) / valid.length), fieldConfidence: {}, fieldSource: {}, conflicts: [] };
+    AI_FIELD_KEYS.forEach(key => {
+      const candidates = valid.map(page => ({
+        value: page.result[key],
+        confidence: page.result.fieldConfidence?.[key] ?? page.result.confidence,
+        side: page.side
+      })).filter(candidate => candidate.value);
+      if (!candidates.length) { result[key] = ''; result.fieldConfidence[key] = 0; result.fieldSource[key] = ''; return; }
+      candidates.sort((a, b) => b.confidence - a.confidence);
+      const best = candidates[0];
+      result[key] = best.value;
+      result.fieldConfidence[key] = best.confidence;
+      result.fieldSource[key] = best.side;
+      const other = candidates.find(candidate => candidate.side !== best.side);
+      if (other && aiClean(other.value).toUpperCase() !== aiClean(best.value).toUpperCase()) {
+        result.conflicts.push(key);
+        result.fieldConfidence[key] = Math.max(0, Math.min(best.confidence, other.confidence) - 20);
+      }
+    });
     return result;
   }
   function aiGetWorker(onProgress) {
@@ -7337,11 +7389,7 @@ Based on jsqrencode | (C) 2010 tz@execpc.com | GPL v3 License
     aiOcrWorkerPromise = (async () => {
       if (typeof Tesseract === 'undefined') throw new Error('OCR_NON_DISPONIBLE');
       const worker = await Tesseract.createWorker('fra+eng', Tesseract.OEM.LSTM_ONLY, {
-        workerPath: 'ocr/worker.min.js',
-        corePath: 'ocr',
-        langPath: 'ocr/langdata',
-        gzip: false,
-        workerBlobURL: false,
+        workerPath: 'ocr/worker.min.js', corePath: 'ocr', langPath: 'ocr/langdata', gzip: false, workerBlobURL: false,
         logger: message => {
           if (!onProgress) return;
           const percent = Math.round((message.progress || 0) * 100);
@@ -7355,41 +7403,452 @@ Based on jsqrencode | (C) 2010 tz@execpc.com | GPL v3 License
     })().catch(error => { aiOcrWorkerPromise = null; throw error; });
     return aiOcrWorkerPromise;
   }
-  async function handleAiDocumentFile(event) {
-    const file = event.target.files && event.target.files[0];
-    event.target.value = '';
-    if (!file || !aiDocState) return;
-    const session = aiDocState.session;
-    aiSetStatus('Préparation de la capture…', 'busy');
+  function aiLoadImage(dataUri) {
+    return new Promise((resolve, reject) => { const image = new Image(); image.onload = () => resolve(image); image.onerror = reject; image.src = dataUri; });
+  }
+  let aiLastDocumentProcess = null;
+
+  function aiDocumentDistance(a, b) {
+    return Math.hypot(a.x - b.x, a.y - b.y);
+  }
+
+  function aiDocumentArea(points) {
+    let area = 0;
+    for (let i = 0; i < points.length; i++) {
+      const a = points[i], b = points[(i + 1) % points.length];
+      area += a.x * b.y - b.x * a.y;
+    }
+    return area / 2;
+  }
+
+  function aiDocumentOrderQuad(points) {
+    if (!points || points.length !== 4) return null;
+    const center = points.reduce((acc, point) => ({ x: acc.x + point.x / 4, y: acc.y + point.y / 4 }), { x: 0, y: 0 });
+    const ordered = points.slice().sort((a, b) => Math.atan2(a.y - center.y, a.x - center.x) - Math.atan2(b.y - center.y, b.x - center.x));
+    if (aiDocumentArea(ordered) < 0) ordered.reverse();
+    let start = 0;
+    for (let i = 1; i < 4; i++) if (ordered[i].x + ordered[i].y < ordered[start].x + ordered[start].y) start = i;
+    const result = ordered.slice(start).concat(ordered.slice(0, start));
+    const sides = [aiDocumentDistance(result[0], result[1]), aiDocumentDistance(result[1], result[2]), aiDocumentDistance(result[2], result[3]), aiDocumentDistance(result[3], result[0])];
+    if (Math.min(...sides) < 8 || aiDocumentArea(result) <= 0) return null;
+    return result;
+  }
+
+  function aiDocumentHull(points) {
+    const sorted = points.slice().sort((a, b) => a.x - b.x || a.y - b.y);
+    if (sorted.length <= 2) return sorted;
+    const cross = (o, a, b) => (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x);
+    const lower = [];
+    for (const point of sorted) {
+      while (lower.length >= 2 && cross(lower[lower.length - 2], lower[lower.length - 1], point) <= 0) lower.pop();
+      lower.push(point);
+    }
+    const upper = [];
+    for (let i = sorted.length - 1; i >= 0; i--) {
+      const point = sorted[i];
+      while (upper.length >= 2 && cross(upper[upper.length - 2], upper[upper.length - 1], point) <= 0) upper.pop();
+      upper.push(point);
+    }
+    lower.pop(); upper.pop();
+    return lower.concat(upper);
+  }
+
+  function aiDocumentRdp(points, epsilon) {
+    if (points.length <= 2) return points.slice();
+    const first = points[0], last = points[points.length - 1];
+    const dx = last.x - first.x, dy = last.y - first.y;
+    const length = Math.hypot(dx, dy) || 1;
+    let index = -1, maximum = -1;
+    for (let i = 1; i < points.length - 1; i++) {
+      const distance = Math.abs(dy * points[i].x - dx * points[i].y + last.x * first.y - last.y * first.x) / length;
+      if (distance > maximum) { maximum = distance; index = i; }
+    }
+    if (maximum > epsilon && index > 0) {
+      const left = aiDocumentRdp(points.slice(0, index + 1), epsilon);
+      const right = aiDocumentRdp(points.slice(index), epsilon);
+      return left.slice(0, -1).concat(right);
+    }
+    return [first, last];
+  }
+
+  function aiDocumentSimplifyClosed(points, epsilon) {
+    if (points.length <= 4) return points.slice();
+    let first = 0;
+    for (let i = 1; i < points.length; i++) if (points[i].x + points[i].y < points[first].x + points[first].y) first = i;
+    let second = (first + 1) % points.length, maximum = -1;
+    for (let i = 0; i < points.length; i++) {
+      if (i === first) continue;
+      const distance = aiDocumentDistance(points[first], points[i]);
+      if (distance > maximum) { maximum = distance; second = i; }
+    }
+    const arc = (start, end) => {
+      const result = [];
+      for (let i = start; ; i = (i + 1) % points.length) { result.push(points[i]); if (i === end) break; }
+      return result;
+    };
+    const a = aiDocumentRdp(arc(first, second), epsilon), b = aiDocumentRdp(arc(second, first), epsilon);
+    return a.slice(0, -1).concat(b.slice(0, -1));
+  }
+
+  function aiDocumentQuadCandidates(hull) {
+    if (hull.length < 4) return [];
+    const candidates = [], diagonal = Math.hypot(Math.max(...hull.map(p => p.x)) - Math.min(...hull.map(p => p.x)), Math.max(...hull.map(p => p.y)) - Math.min(...hull.map(p => p.y)));
+    if (hull.length === 4) candidates.push(hull);
+    for (const ratio of [0.004, 0.008, 0.014, 0.022, 0.035, 0.055, 0.08]) {
+      const simplified = aiDocumentSimplifyClosed(hull, Math.max(1, diagonal * ratio));
+      if (simplified.length === 4 && !candidates.some(candidate => candidate.every((point, i) => Math.abs(point.x - simplified[i].x) < 1 && Math.abs(point.y - simplified[i].y) < 1))) candidates.push(simplified);
+    }
+    if (!candidates.length) {
+      const polygon = hull.slice();
+      while (polygon.length > 4) {
+        let remove = 0, minimum = Infinity;
+        for (let i = 0; i < polygon.length; i++) {
+          const a = polygon[(i + polygon.length - 1) % polygon.length], b = polygon[i], c = polygon[(i + 1) % polygon.length];
+          const area = Math.abs((b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x));
+          if (area < minimum) { minimum = area; remove = i; }
+        }
+        polygon.splice(remove, 1);
+      }
+      candidates.push(polygon);
+    }
+    return candidates;
+  }
+
+  function aiDocumentOtsu(gray) {
+    const histogram = new Uint32Array(256);
+    for (const value of gray) histogram[value]++;
+    let total = gray.length, sum = 0;
+    for (let i = 0; i < 256; i++) sum += i * histogram[i];
+    let sumBackground = 0, weightBackground = 0, maximum = -1, threshold = 127;
+    for (let i = 0; i < 256; i++) {
+      weightBackground += histogram[i]; if (!weightBackground) continue;
+      const weightForeground = total - weightBackground; if (!weightForeground) break;
+      sumBackground += i * histogram[i];
+      const meanBackground = sumBackground / weightBackground, meanForeground = (sum - sumBackground) / weightForeground;
+      const variance = weightBackground * weightForeground * (meanBackground - meanForeground) ** 2;
+      if (variance > maximum) { maximum = variance; threshold = i; }
+    }
+    return threshold;
+  }
+
+  function aiDocumentComponents(mask, width, height, minimumArea) {
+    const labels = new Int32Array(width * height); labels.fill(-1);
+    const stack = new Int32Array(width * height), components = [];
+    for (let start = 0; start < mask.length; start++) {
+      if (!mask[start] || labels[start] >= 0) continue;
+      const label = components.length; let top = 0, area = 0, minX = width, minY = height, maxX = 0, maxY = 0;
+      stack[top++] = start; labels[start] = label;
+      while (top) {
+        const index = stack[--top], x = index % width, y = Math.floor(index / width);
+        area++; minX = Math.min(minX, x); minY = Math.min(minY, y); maxX = Math.max(maxX, x); maxY = Math.max(maxY, y);
+        if (x > 0 && mask[index - 1] && labels[index - 1] < 0) { labels[index - 1] = label; stack[top++] = index - 1; }
+        if (x + 1 < width && mask[index + 1] && labels[index + 1] < 0) { labels[index + 1] = label; stack[top++] = index + 1; }
+        if (y > 0 && mask[index - width] && labels[index - width] < 0) { labels[index - width] = label; stack[top++] = index - width; }
+        if (y + 1 < height && mask[index + width] && labels[index + width] < 0) { labels[index + width] = label; stack[top++] = index + width; }
+      }
+      if (area >= minimumArea) components.push({ label, area, minX, minY, maxX, maxY });
+    }
+    components.sort((a, b) => b.area - a.area);
+    return { labels, components: components.slice(0, 10) };
+  }
+
+  function aiDocumentComponentHull(labels, component, width, height) {
+    const points = [];
+    for (let y = component.minY; y <= component.maxY; y++) for (let x = component.minX; x <= component.maxX; x++) {
+      const index = y * width + x; if (labels[index] !== component.label) continue;
+      if (x === 0 || y === 0 || x === width - 1 || y === height - 1 || labels[index - 1] !== component.label || labels[index + 1] !== component.label || labels[index - width] !== component.label || labels[index + width] !== component.label) points.push({ x, y });
+    }
+    return aiDocumentHull(points);
+  }
+
+  function aiDocumentSobel(gray, width, height) {
+    const magnitude = new Float32Array(width * height);
+    let total = 0, count = 0;
+    for (let y = 1; y < height - 1; y++) for (let x = 1; x < width - 1; x++) {
+      const i = y * width + x;
+      const gx = -gray[i - width - 1] - 2 * gray[i - 1] - gray[i + width - 1] + gray[i - width + 1] + 2 * gray[i + 1] + gray[i + width + 1];
+      const gy = -gray[i - width - 1] - 2 * gray[i - width] - gray[i - width + 1] + gray[i + width - 1] + 2 * gray[i + width] + gray[i + width + 1];
+      const value = Math.hypot(gx, gy); magnitude[i] = value; total += value; count++;
+    }
+    const mean = count ? total / count : 0;
+    let variance = 0; for (const value of magnitude) variance += (value - mean) ** 2;
+    const threshold = Math.max(18, mean + Math.sqrt(variance / Math.max(1, magnitude.length)) * 0.65);
+    return { magnitude, threshold };
+  }
+
+  function aiDocumentDilate(mask, width, height) {
+    const result = new Uint8Array(mask);
+    for (let y = 1; y < height - 1; y++) for (let x = 1; x < width - 1; x++) {
+      const index = y * width + x; if (!mask[index]) continue;
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) result[index + dy * width + dx] = 1;
+    }
+    return result;
+  }
+
+  function aiDocumentEdgeScore(quad, magnitude, width, height) {
+    let total = 0, count = 0;
+    for (let side = 0; side < 4; side++) {
+      const a = quad[side], b = quad[(side + 1) % 4];
+      for (let step = 1; step < 20; step++) {
+        const x = Math.round(a.x + (b.x - a.x) * step / 20), y = Math.round(a.y + (b.y - a.y) * step / 20);
+        let best = 0;
+        for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) {
+          const sx = x + dx, sy = y + dy; if (sx >= 0 && sy >= 0 && sx < width && sy < height) best = Math.max(best, magnitude[sy * width + sx]);
+        }
+        total += Math.min(1, best / 100); count++;
+      }
+    }
+    return count ? total / count : 0;
+  }
+
+  function aiDocumentScoreQuad(points, magnitude, width, height, fill = 0) {
+    const quad = aiDocumentOrderQuad(points); if (!quad) return null;
+    const area = Math.abs(aiDocumentArea(quad)), imageArea = width * height, ratio = area / imageArea;
+    if (ratio < 0.025 || ratio > 0.995) return null;
+    const marginX = width * 0.04, marginY = height * 0.04;
+    const touchesImageCorners = quad.every(point => (point.x <= marginX || point.x >= width - marginX) && (point.y <= marginY || point.y >= height - marginY));
+    if (touchesImageCorners && ratio > 0.90) return null;
+    const sides = [aiDocumentDistance(quad[0], quad[1]), aiDocumentDistance(quad[1], quad[2]), aiDocumentDistance(quad[2], quad[3]), aiDocumentDistance(quad[3], quad[0])];
+    const aspect = Math.max(...sides) / Math.max(1, Math.min(...sides)); if (aspect > 5) return null;
+    let anglePenalty = 0;
+    for (let i = 0; i < 4; i++) {
+      const a = quad[(i + 3) % 4], b = quad[i], c = quad[(i + 1) % 4];
+      const ab = { x: a.x - b.x, y: a.y - b.y }, cb = { x: c.x - b.x, y: c.y - b.y };
+      const cosine = Math.max(-1, Math.min(1, (ab.x * cb.x + ab.y * cb.y) / ((Math.hypot(ab.x, ab.y) * Math.hypot(cb.x, cb.y)) || 1)));
+      const angle = Math.acos(cosine) * 180 / Math.PI; anglePenalty += Math.max(0, 28 - angle, angle - 152) / 124;
+    }
+    const edge = aiDocumentEdgeScore(quad, magnitude, width, height);
+    const sideDifference = Math.abs(sides[0] - sides[2]) / Math.max(sides[0], sides[2]) + Math.abs(sides[1] - sides[3]) / Math.max(sides[1], sides[3]);
+    const score = edge * 3 + Math.min(1, ratio * 1.5) * 0.45 + fill * 0.35 - sideDifference * 0.18 - anglePenalty * 0.3;
+    return { quad, score, edge, ratio, fill };
+  }
+
+  function aiDocumentDetectQuadrilateral(canvas) {
+    const scale = Math.min(1, 720 / Math.max(canvas.width, canvas.height));
+    const width = Math.max(32, Math.round(canvas.width * scale)), height = Math.max(32, Math.round(canvas.height * scale));
+    const detectionCanvas = document.createElement('canvas'); detectionCanvas.width = width; detectionCanvas.height = height;
+    const context = detectionCanvas.getContext('2d', { willReadFrequently: true }); context.drawImage(canvas, 0, 0, width, height);
+    const pixels = context.getImageData(0, 0, width, height).data, gray = new Uint8ClampedArray(width * height);
+    for (let i = 0, p = 0; i < gray.length; i++, p += 4) gray[i] = pixels[p] * 0.299 + pixels[p + 1] * 0.587 + pixels[p + 2] * 0.114;
+    const blurred = new Uint8ClampedArray(gray.length);
+    for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
+      let total = 0, count = 0;
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+        const sx = x + dx, sy = y + dy; if (sx >= 0 && sy >= 0 && sx < width && sy < height) { total += gray[sy * width + sx]; count++; }
+      }
+      blurred[y * width + x] = total / count;
+    }
+    const sobel = aiDocumentSobel(blurred, width, height), threshold = aiDocumentOtsu(blurred), minimumArea = Math.max(30, width * height * 0.018), candidates = [];
+    const addMask = (mask, fillWeight = 1) => {
+      const { labels, components } = aiDocumentComponents(mask, width, height, minimumArea);
+      for (const component of components) {
+        const hull = aiDocumentComponentHull(labels, component, width, height);
+        for (const points of aiDocumentQuadCandidates(hull)) {
+          const quad = aiDocumentOrderQuad(points); if (!quad) continue;
+          const area = Math.abs(aiDocumentArea(quad)), fill = Math.min(1, component.area / Math.max(1, area)) * fillWeight;
+          const scored = aiDocumentScoreQuad(points, sobel.magnitude, width, height, fill); if (scored && scored.score > 0.35) candidates.push(scored);
+        }
+      }
+    };
+    const bright = new Uint8Array(gray.length), dark = new Uint8Array(gray.length);
+    for (let i = 0; i < gray.length; i++) { bright[i] = blurred[i] > threshold ? 1 : 0; dark[i] = blurred[i] <= threshold ? 1 : 0; }
+    addMask(bright); addMask(dark);
+    const edges = new Uint8Array(gray.length); for (let i = 0; i < gray.length; i++) edges[i] = sobel.magnitude[i] > sobel.threshold ? 1 : 0;
+    addMask(aiDocumentDilate(edges, width, height), 0.25);
+    candidates.sort((a, b) => b.score - a.score);
+    const best = candidates[0]; if (!best || best.edge < 0.45 || best.score < 1.5) return null;
+    const ratioX = canvas.width / width, ratioY = canvas.height / height;
+    return { quad: best.quad.map(point => ({ x: point.x * ratioX, y: point.y * ratioY })), score: best.score, edge: best.edge, detectionWidth: width, detectionHeight: height };
+  }
+
+  function aiDocumentSolve(matrix, vector) {
+    const n = vector.length, augmented = matrix.map((row, i) => row.concat(vector[i]));
+    for (let column = 0; column < n; column++) {
+      let pivot = column; for (let row = column + 1; row < n; row++) if (Math.abs(augmented[row][column]) > Math.abs(augmented[pivot][column])) pivot = row;
+      if (Math.abs(augmented[pivot][column]) < 1e-8) return null;
+      [augmented[column], augmented[pivot]] = [augmented[pivot], augmented[column]];
+      const divisor = augmented[column][column]; for (let j = column; j <= n; j++) augmented[column][j] /= divisor;
+      for (let row = 0; row < n; row++) if (row !== column) {
+        const factor = augmented[row][column]; for (let j = column; j <= n; j++) augmented[row][j] -= factor * augmented[column][j];
+      }
+    }
+    return augmented.map(row => row[n]);
+  }
+
+  function aiDocumentHomography(quad, width, height) {
+    const destination = [{ x: 0, y: 0 }, { x: width - 1, y: 0 }, { x: width - 1, y: height - 1 }, { x: 0, y: height - 1 }], matrix = [], vector = [];
+    for (let i = 0; i < 4; i++) {
+      const x = destination[i].x, y = destination[i].y, u = quad[i].x, v = quad[i].y;
+      matrix.push([x, y, 1, 0, 0, 0, -u * x, -u * y]); vector.push(u);
+      matrix.push([0, 0, 0, x, y, 1, -v * x, -v * y]); vector.push(v);
+    }
+    const h = aiDocumentSolve(matrix, vector); return h ? h.concat(1) : null;
+  }
+
+  function aiDocumentWarp(canvas, quad) {
+    const top = aiDocumentDistance(quad[0], quad[1]), bottom = aiDocumentDistance(quad[3], quad[2]), left = aiDocumentDistance(quad[0], quad[3]), right = aiDocumentDistance(quad[1], quad[2]);
+    let width = Math.max(1, Math.round(Math.max(top, bottom))), height = Math.max(1, Math.round(Math.max(left, right)));
+    const scale = Math.min(1, 1600 / Math.max(width, height)); width = Math.max(1, Math.round(width * scale)); height = Math.max(1, Math.round(height * scale));
+    if (width < 8 || height < 8 || width * height > 3200000) return null;
+    const homography = aiDocumentHomography(quad, width, height); if (!homography) return null;
+    const source = canvas.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, canvas.width, canvas.height), output = document.createElement('canvas');
+    output.width = width; output.height = height; const context = output.getContext('2d'), image = context.createImageData(width, height), sourceData = source.data, outputData = image.data;
+    for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
+      const denominator = homography[6] * x + homography[7] * y + 1;
+      if (Math.abs(denominator) < 1e-8) continue;
+      const sx = (homography[0] * x + homography[1] * y + homography[2]) / denominator, sy = (homography[3] * x + homography[4] * y + homography[5]) / denominator;
+      const destination = (y * width + x) * 4;
+      if (sx < 0 || sy < 0 || sx > canvas.width - 1 || sy > canvas.height - 1) { outputData[destination] = outputData[destination + 1] = outputData[destination + 2] = 255; outputData[destination + 3] = 255; continue; }
+      const x0 = Math.floor(sx), y0 = Math.floor(sy), x1 = Math.min(canvas.width - 1, x0 + 1), y1 = Math.min(canvas.height - 1, y0 + 1), fx = sx - x0, fy = sy - y0;
+      for (let channel = 0; channel < 3; channel++) {
+        const a = sourceData[(y0 * canvas.width + x0) * 4 + channel], b = sourceData[(y0 * canvas.width + x1) * 4 + channel], c = sourceData[(y1 * canvas.width + x0) * 4 + channel], d = sourceData[(y1 * canvas.width + x1) * 4 + channel];
+        outputData[destination + channel] = (a + (b - a) * fx) + ((c + (d - c) * fx) - (a + (b - a) * fx)) * fy;
+      }
+      outputData[destination + 3] = 255;
+    }
+    context.putImageData(image, 0, 0); return output;
+  }
+
+  function aiDocumentFallbackCrop(canvas) {
+    const context = canvas.getContext('2d', { willReadFrequently: true }), width = canvas.width, height = canvas.height, pixels = context.getImageData(0, 0, width, height), data = pixels.data;
+    const grayAt = (x, y) => { const index = (y * width + x) * 4; return data[index] * 0.299 + data[index + 1] * 0.587 + data[index + 2] * 0.114; };
+    let borderTotal = 0, borderCount = 0;
+    for (let x = 0; x < width; x += 4) { borderTotal += grayAt(x, 0) + grayAt(x, height - 1); borderCount += 2; }
+    for (let y = 0; y < height; y += 4) { borderTotal += grayAt(0, y) + grayAt(width - 1, y); borderCount += 2; }
+    if (borderCount && borderTotal / borderCount > 185) {
+      let minX = width, minY = height, maxX = 0, maxY = 0, found = false;
+      for (let y = 0; y < height; y += 2) for (let x = 0; x < width; x += 2) if (grayAt(x, y) < 215) { found = true; minX = Math.min(minX, x); minY = Math.min(minY, y); maxX = Math.max(maxX, x); maxY = Math.max(maxY, y); }
+      if (found && maxX > minX && maxY > minY && maxX - minX > width * 0.25 && maxY - minY > height * 0.25) {
+        const marginX = Math.round(width * 0.035), marginY = Math.round(height * 0.035), cropX = Math.max(0, minX - marginX), cropY = Math.max(0, minY - marginY), cropW = Math.min(width - cropX, maxX - minX + marginX * 2), cropH = Math.min(height - cropY, maxY - minY + marginY * 2);
+        const cropped = document.createElement('canvas'); cropped.width = Math.max(1, cropW); cropped.height = Math.max(1, cropH); cropped.getContext('2d').drawImage(canvas, cropX, cropY, cropW, cropH, 0, 0, cropW, cropH); return cropped;
+      }
+    }
+    return canvas;
+  }
+
+  async function aiProcessDocumentDataUri(dataUri) {
+    const image = await aiLoadImage(dataUri), scale = Math.min(1, 1600 / Math.max(image.width || 1, image.height || 1));
+    let canvas = document.createElement('canvas'); canvas.width = Math.max(1, Math.round((image.width || 1) * scale)); canvas.height = Math.max(1, Math.round((image.height || 1) * scale));
+    canvas.getContext('2d', { willReadFrequently: true }).drawImage(image, 0, 0, canvas.width, canvas.height);
+    aiLastDocumentProcess = { detected: false, method: 'fallback' };
     try {
-      const dataUri = await compressImageFile(file, 1400, 0.9);
+      const detection = aiDocumentDetectQuadrilateral(canvas);
+      if (detection) {
+        const warped = aiDocumentWarp(canvas, detection.quad);
+        if (warped) { canvas = warped; aiLastDocumentProcess = { detected: true, method: 'perspective', score: detection.score, edge: detection.edge, corners: detection.quad, width: canvas.width, height: canvas.height }; }
+      }
+    } catch (_) { aiLastDocumentProcess = { detected: false, method: 'fallback' }; }
+    if (!aiLastDocumentProcess.detected) canvas = aiDocumentFallbackCrop(canvas);
+    const context = canvas.getContext('2d', { willReadFrequently: true }), enhanced = context.getImageData(0, 0, canvas.width, canvas.height), values = enhanced.data;
+    let total = 0, count = 0;
+    for (let index = 0; index < values.length; index += 64) { total += values[index] * 0.299 + values[index + 1] * 0.587 + values[index + 2] * 0.114; count++; }
+    const mean = count ? total / count : 127;
+    for (let index = 0; index < values.length; index += 4) {
+      const gray = values[index] * 0.299 + values[index + 1] * 0.587 + values[index + 2] * 0.114, adjusted = Math.max(0, Math.min(255, (gray - mean) * 1.22 + mean + 8));
+      values[index] = adjusted; values[index + 1] = adjusted; values[index + 2] = adjusted;
+    }
+    context.putImageData(enhanced, 0, 0); return canvas.toDataURL('image/jpeg', 0.92);
+  }
+  function aiRenderDocumentPages() {
+    if (!aiDocState) return;
+    const container = document.getElementById('ai-doc-pages');
+    if (container) {
+      container.innerHTML = '';
+      ['RECTO', 'VERSO'].forEach(side => {
+        const page = aiDocState.pages?.[side];
+        const card = document.createElement('div'); card.className = 'rounded-xl border border-slate-700 bg-slate-900 p-2 text-center';
+        const label = document.createElement('div'); label.className = 'text-[10px] font-black text-slate-300 mb-1'; label.textContent = side + (page ? ' ✓' : ' —');
+        const image = document.createElement('img'); image.alt = side; image.className = 'w-full h-20 object-contain rounded-lg bg-slate-950';
+        if (page?.dataUri) image.src = page.dataUri; else image.style.display = 'none';
+        card.append(label, image); container.appendChild(card);
+      });
+    }
+    const preview = document.getElementById('ai-doc-preview');
+    const current = aiDocState.pages?.[aiDocState.side];
+    if (preview && current?.dataUri) { preview.src = current.dataUri; preview.classList.remove('hidden'); }
+    const run = document.getElementById('ai-doc-run');
+    if (run) run.disabled = !Object.values(aiDocState.pages || {}).some(page => page?.dataUri);
+  }
+  async function aiStoreDocumentCapture(dataUri, side) {
+    if (!aiDocState || !dataUri) return;
+    const session = aiDocState.session;
+    aiSetStatus('Analyse de l’image : détection des coins, redressement et contraste…', 'busy');
+    try {
+      const processed = await aiProcessDocumentDataUri(dataUri), processInfo = aiLastDocumentProcess;
       if (session !== aiDocSession || !aiDocState) return;
-      aiDocState.dataUri = dataUri;
-      aiDocState.result = null;
-      const preview = document.getElementById('ai-doc-preview');
-      if (preview) { preview.src = dataUri; preview.classList.remove('hidden'); }
-      const run = document.getElementById('ai-doc-run');
-      if (run) run.disabled = false;
-      const result = document.getElementById('ai-doc-result');
-      if (result) result.classList.add('hidden');
-      aiSetStatus('Capture prête. Vérifiez la netteté puis lancez l’extraction.', 'busy');
-    } catch (_) { aiSetStatus('Impossible de charger cette image.', 'error'); }
+      aiDocState.pages[side] = { dataUri: processed, result: null, rawText: '', confidence: 0 };
+      aiDocState.dataUri = processed; aiDocState.side = side; aiDocState.result = null; aiDocState.rawText = '';
+      const result = document.getElementById('ai-doc-result'); if (result) result.classList.add('hidden');
+      aiRenderDocumentPages();
+      aiSetStatus(side + (processInfo?.detected ? ' redressé : perspective corrigée.' : ' optimisé : recadrage classique.') + ' Ajoutez l’autre face si disponible, puis lancez l’analyse intelligente.', 'busy');
+    } catch (_) { aiSetStatus('Impossible de traiter cette image. Essayez une photo plus nette.', 'error'); }
+  }
+  async function handleAiDocumentFile(event) {
+    const file = event.target.files && event.target.files[0]; event.target.value = '';
+    if (!file || !aiDocState) return;
+    const side = aiDocState.side || 'RECTO';
+    try { await aiStoreDocumentCapture(await compressImageFile(file, 1600, 0.92), side); }
+    catch (_) { aiSetStatus('Impossible de charger cette image.', 'error'); }
+  }
+  async function aiOpenCamera() {
+    if (!navigator.mediaDevices?.getUserMedia) { document.getElementById('ai-doc-camera')?.click(); return; }
+    aiStopCamera();
+    const overlay = document.createElement('div'); overlay.id = 'ai-camera-overlay'; overlay.className = 'fixed inset-0 z-[200] bg-slate-950/95 flex items-center justify-center p-4';
+    overlay.innerHTML = `<div class="w-full max-w-lg space-y-3 rounded-3xl border border-slate-700 bg-slate-900 p-4"><div class="flex items-center justify-between"><strong class="text-white">Capture du document</strong><button type="button" onclick="aiStopCamera()" class="px-3 py-2 rounded-xl bg-slate-800 text-slate-200">Fermer</button></div><video id="ai-camera-video" playsinline muted class="w-full max-h-[55vh] rounded-2xl bg-black object-contain"></video><p class="text-xs text-slate-400">Placez le document bien à plat, puis capturez. Les coins, la perspective et le contraste seront traités automatiquement.</p><button type="button" onclick="aiCaptureCameraFrame()" class="w-full px-4 py-3 rounded-2xl bg-violet-500 text-white font-black">Capturer et optimiser</button></div>`;
+    document.body.appendChild(overlay);
+    try {
+      aiCameraStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 1600 } }, audio: false });
+      const video = document.getElementById('ai-camera-video'); video.srcObject = aiCameraStream; await video.play().catch(() => {});
+    } catch (_) { aiStopCamera(); aiSetStatus('Caméra indisponible. Utilisez la galerie ou le bouton caméra du téléphone.', 'error'); }
+  }
+  async function aiCaptureCameraFrame() {
+    const video = document.getElementById('ai-camera-video');
+    if (!video || !video.videoWidth || !aiDocState) return;
+    const scale = Math.min(1, 1600 / Math.max(video.videoWidth, video.videoHeight));
+    const canvas = document.createElement('canvas'); canvas.width = Math.round(video.videoWidth * scale); canvas.height = Math.round(video.videoHeight * scale);
+    canvas.getContext('2d').drawImage(video, 0, 0, canvas.width, canvas.height);
+    const dataUri = canvas.toDataURL('image/jpeg', 0.95), side = aiDocState.side || 'RECTO';
+    aiStopCamera(); await aiStoreDocumentCapture(dataUri, side);
+  }
+  function aiStopCamera() {
+    if (aiCameraStream) aiCameraStream.getTracks().forEach(track => track.stop());
+    aiCameraStream = null; document.getElementById('ai-camera-overlay')?.remove();
+  }
+  async function aiRotateCurrentDocument() {
+    if (!aiDocState) return;
+    const side = aiDocState.side || 'RECTO', page = aiDocState.pages?.[side];
+    if (!page?.dataUri) { aiSetStatus('Capturez d’abord le côté à pivoter.', 'error'); return; }
+    try {
+      const image = await aiLoadImage(page.dataUri), canvas = document.createElement('canvas'); canvas.width = image.height; canvas.height = image.width;
+      const context = canvas.getContext('2d'); context.translate(canvas.width / 2, canvas.height / 2); context.rotate(Math.PI / 2); context.drawImage(image, -image.width / 2, -image.height / 2);
+      await aiStoreDocumentCapture(canvas.toDataURL('image/jpeg', 0.92), side);
+    } catch (_) { aiSetStatus('Rotation impossible pour cette image.', 'error'); }
   }
   async function runAiDocumentExtraction() {
-    if (!aiDocState || !aiDocState.dataUri) { aiSetStatus('Choisissez d’abord une capture de document.', 'error'); return; }
-    const session = aiDocState.session;
-    const run = document.getElementById('ai-doc-run');
-    if (run) run.disabled = true;
+    if (!aiDocState) return;
+    const pages = aiDocState.pages || {}, sides = ['RECTO', 'VERSO'].filter(side => pages[side]?.dataUri);
+    if (!sides.length) { aiSetStatus('Capturez d’abord au moins une face du document.', 'error'); return; }
+    const session = aiDocState.session, run = document.getElementById('ai-doc-run'); if (run) run.disabled = true;
     aiSetStatus('Initialisation de l’OCR local…', 'busy');
     try {
       const worker = await aiGetWorker(message => { if (session === aiDocSession) aiSetStatus(message, 'busy'); });
-      aiSetStatus('Lecture du document…', 'busy');
-      const { data } = await worker.recognize(aiDocState.dataUri);
-      if (session !== aiDocSession || !aiDocState) return;
-      const result = aiParseDocument(data.text || '', aiDocState.docType, data.confidence);
-      aiDocState.result = result;
-      aiDocState.rawText = data.text || '';
-      aiRenderDocumentResult(result, data.text || '');
+      const analyzed = [], pageErrors = [];
+      for (const side of sides) {
+        try {
+          aiSetStatus('Lecture ' + side + '…', 'busy');
+          const { data } = await worker.recognize(pages[side].dataUri);
+          if (session !== aiDocSession || !aiDocState) return;
+          const result = aiParseDocument(data.text || '', aiDocState.docType, data.confidence, side);
+          pages[side].result = result; pages[side].rawText = data.text || ''; pages[side].confidence = data.confidence;
+          analyzed.push({ side, result });
+        } catch (error) { pageErrors.push(side); }
+      }
+      if (!analyzed.length) throw new Error(pageErrors.length ? 'PAGE_READ_ERROR' : 'OCR_NON_DISPONIBLE');
+      const combined = aiMergeDocumentResults(analyzed); if (!combined) return;
+      aiDocState.result = combined;
+      aiDocState.rawText = analyzed.map(page => '[' + page.side + ']\n' + (pages[page.side].rawText || '')).join('\n\n');
+      aiRenderDocumentResult(combined, aiDocState.rawText);
+      if (pageErrors.length) aiSetStatus('Analyse partielle : ' + pageErrors.join(', ') + ' n’a pas pu être lu. Les autres champs sont disponibles.', 'error');
     } catch (error) {
       if (aiOcrWorker) { try { await aiOcrWorker.terminate(); } catch (_) {} aiOcrWorker = null; }
       aiOcrWorkerPromise = null;
@@ -7397,78 +7856,77 @@ Based on jsqrencode | (C) 2010 tz@execpc.com | GPL v3 License
     } finally { if (run) run.disabled = false; }
   }
   function aiRenderDocumentResult(result, rawText) {
-    const container = document.getElementById('ai-doc-result');
-    if (!container) return;
-    const values = {
-      'ai-last-name': result.lastName, 'ai-first-name': result.firstName, 'ai-birth-date': result.birthDate,
-      'ai-birth-place': result.birthPlace, 'ai-nationality': result.nationality, 'ai-id-number': result.idNumber,
-      'ai-certificate-number': result.certificateNumber, 'ai-issue-date': result.issueDate, 'ai-expiry-date': result.expiryDate
-    };
-    Object.keys(values).forEach(id => { const input = document.getElementById(id); if (input && values[id]) input.value = values[id]; });
+    const container = document.getElementById('ai-doc-result'); if (!container) return;
+    const values = { 'ai-last-name': result.lastName, 'ai-first-name': result.firstName, 'ai-birth-date': result.birthDate, 'ai-birth-place': result.birthPlace, 'ai-nationality': result.nationality, 'ai-id-number': result.idNumber, 'ai-certificate-number': result.certificateNumber, 'ai-issue-date': result.issueDate, 'ai-expiry-date': result.expiryDate };
+    const keys = { 'ai-last-name': 'lastName', 'ai-first-name': 'firstName', 'ai-birth-date': 'birthDate', 'ai-birth-place': 'birthPlace', 'ai-nationality': 'nationality', 'ai-id-number': 'idNumber', 'ai-certificate-number': 'certificateNumber', 'ai-issue-date': 'issueDate', 'ai-expiry-date': 'expiryDate' };
+    let reliable = 0;
+    Object.keys(values).forEach(id => {
+      const input = document.getElementById(id), key = keys[id]; if (!input) return;
+      const confidence = result.fieldConfidence?.[key] ?? result.confidence, conflict = result.conflicts?.includes(key);
+      input.value = values[id] || ''; input.dataset.confidence = String(confidence); input.title = 'Confiance : ' + confidence + ' %' + (result.fieldSource?.[key] ? ' — ' + result.fieldSource[key] : '');
+      input.classList.toggle('ai-low-confidence', confidence < AI_AUTO_FILL_THRESHOLD || conflict);
+      if (values[key] && confidence >= AI_AUTO_FILL_THRESHOLD && !conflict) reliable += 1;
+    });
     const raw = document.getElementById('ai-doc-raw'); if (raw) raw.textContent = rawText || 'Aucun texte lisible.';
-    container.classList.remove('hidden');
-    const apply = document.getElementById('ai-doc-apply'); if (apply) apply.disabled = false;
-    aiSetStatus('Extraction terminée — confiance OCR : ' + result.confidence + ' %. Vérifiez chaque champ avant application.', 'success');
+    const summary = document.getElementById('ai-doc-field-summary'); if (summary) summary.textContent = reliable + ' champ(s) fiable(s) rempli(s) automatiquement. Les champs jaunes ou contradictoires doivent être vérifiés.';
+    container.classList.remove('hidden'); const apply = document.getElementById('ai-doc-apply'); if (apply) apply.disabled = false;
+    aiSetStatus('Analyse terminée — confiance OCR : ' + result.confidence + ' %. Remplissage intelligent appliqué.', 'success');
+    aiApplyDocumentResult(true);
   }
-  function aiApplyDocumentResult() {
+  function aiApplyDocumentResult(automatic = false) {
     if (!aiDocState || !aiDocState.result) return;
     const confirmation = document.getElementById('ai-doc-confirmed');
-    if (!confirmation || !confirmation.checked) { aiSetStatus('Cochez la case de validation avant d’appliquer les informations.', 'error'); return; }
-    const result = aiDocState.result;
-    const setValue = (id, value) => { const element = document.getElementById(id); if (element && value) element.value = value; };
-    const isEmployeeForm = Boolean(document.getElementById('f-emp-last'));
-    if (isEmployeeForm) {
-      setValue('f-emp-last', result.lastName); setValue('f-emp-first', result.firstName); setValue('f-emp-birth', result.birthDate); setValue('f-emp-birthplace', result.birthPlace);
-    }
-    setValue(document.getElementById('c-nat') ? 'c-nat' : 'f-conf-nat', result.nationality);
-    setValue(document.getElementById('c-num') ? 'c-num' : 'f-conf-num', result.idNumber);
-    setValue(document.getElementById('c-issue') ? 'c-issue' : 'f-conf-issue', result.issueDate);
-    setValue(document.getElementById('c-exp') ? 'c-exp' : 'f-conf-exp', result.expiryDate);
-    setValue(document.getElementById('c-birthplace') ? 'c-birthplace' : 'f-conf-birthplace', result.birthPlace);
-    setValue(document.getElementById('c-cert-num') ? 'c-cert-num' : 'f-conf-cert-num', result.certificateNumber);
+    if (!automatic && (!confirmation || !confirmation.checked)) { aiSetStatus('Cochez la case de validation avant d’appliquer tous les champs.', 'error'); return; }
+    const result = aiDocState.result, isEmployeeForm = Boolean(document.getElementById('f-emp-last'));
+    const setValue = (id, key) => {
+      const element = document.getElementById(id); if (!element || !result[key]) return;
+      const confidence = result.fieldConfidence?.[key] ?? result.confidence, conflict = result.conflicts?.includes(key);
+      if (automatic && (confidence < AI_AUTO_FILL_THRESHOLD || conflict)) return;
+      element.value = result[key]; element.classList.toggle('ai-low-confidence', confidence < AI_AUTO_FILL_THRESHOLD || conflict);
+    };
+    if (isEmployeeForm) { setValue('f-emp-last', 'lastName'); setValue('f-emp-first', 'firstName'); setValue('f-emp-birth', 'birthDate'); setValue('f-emp-birthplace', 'birthPlace'); }
+    setValue(document.getElementById('c-nat') ? 'c-nat' : 'f-conf-nat', 'nationality');
+    setValue(document.getElementById('c-num') ? 'c-num' : 'f-conf-num', 'idNumber');
+    setValue(document.getElementById('c-issue') ? 'c-issue' : 'f-conf-issue', 'issueDate');
+    setValue(document.getElementById('c-exp') ? 'c-exp' : 'f-conf-exp', 'expiryDate');
+    setValue(document.getElementById('c-birthplace') ? 'c-birthplace' : 'f-conf-birthplace', 'birthPlace');
+    setValue(document.getElementById('c-cert-num') ? 'c-cert-num' : 'f-conf-cert-num', 'certificateNumber');
     const typeSelect = document.getElementById(document.getElementById('c-doctype') ? 'c-doctype' : 'f-conf-type');
-    if (typeSelect && aiDocState.docType) {
-      const option = Array.from(typeSelect.options).find(item => item.value === aiDocState.docType);
-      if (option) typeSelect.value = aiDocState.docType;
-    }
-    const side = aiDocState.side || 'RECTO';
-    if (!isEmployeeForm && side === 'VERSO') {
-      const mode = document.getElementById('c-mode');
-      if (mode) mode.value = 'RECTO_VERSO';
-      const versoWrap = document.getElementById('c-verso-wrap');
-      if (versoWrap) versoWrap.classList.remove('hidden');
-    }
-    const scanInput = document.getElementById(isEmployeeForm ? (side === 'VERSO' ? 'f-conf-verso-val' : 'f-conf-recto-val') : (side === 'VERSO' ? 'c-verso-val' : 'c-recto-val'));
-    const preview = document.getElementById(isEmployeeForm ? (side === 'VERSO' ? 'f-conf-verso-prev' : 'f-conf-recto-prev') : (side === 'VERSO' ? 'c-verso-prev' : 'c-recto-prev'));
-    if (scanInput && aiDocState.dataUri) scanInput.value = aiDocState.dataUri;
-    if (preview && aiDocState.dataUri) preview.src = aiDocState.dataUri;
-    aiSetStatus('Informations appliquées aux champs. Vérifiez le formulaire puis enregistrez-le.', 'success');
+    if (typeSelect && aiDocState.docType && Array.from(typeSelect.options).some(option => option.value === aiDocState.docType)) typeSelect.value = aiDocState.docType;
+    const setScan = (side, inputId, previewId) => {
+      const page = aiDocState.pages?.[side]; if (!page?.dataUri) return;
+      const input = document.getElementById(inputId), preview = document.getElementById(previewId);
+      if (input) input.value = page.dataUri; if (preview) preview.src = page.dataUri;
+    };
+    setScan('RECTO', isEmployeeForm ? 'f-conf-recto-val' : 'c-recto-val', isEmployeeForm ? 'f-conf-recto-prev' : 'c-recto-prev');
+    setScan('VERSO', isEmployeeForm ? 'f-conf-verso-val' : 'c-verso-val', isEmployeeForm ? 'f-conf-verso-prev' : 'c-verso-prev');
+    if (!isEmployeeForm && aiDocState.pages?.VERSO?.dataUri) { const mode = document.getElementById('c-mode'); if (mode) mode.value = 'RECTO_VERSO'; document.getElementById('c-verso-wrap')?.classList.remove('hidden'); }
+    if (automatic) {
+      const count = AI_FIELD_KEYS.filter(key => result[key] && (result.fieldConfidence?.[key] ?? result.confidence) >= AI_AUTO_FILL_THRESHOLD && !result.conflicts?.includes(key)).length;
+      aiSetStatus(count + ' champ(s) fiable(s) rempli(s) automatiquement. Vérifiez les champs jaunes avant enregistrement.', 'success');
+    } else aiSetStatus('Informations appliquées aux champs. Vérifiez le formulaire puis enregistrez-le.', 'success');
   }
   function enhanceAiDocumentPanel(form) {
     if (!form || form.querySelector('#pro-ai-doc-panel')) return;
-    aiDocSession += 1;
-    aiDocState = { session: aiDocSession, dataUri: '', docType: 'CNI', side: 'RECTO', result: null, rawText: '' };
-    const panel = document.createElement('div');
-    panel.id = 'pro-ai-doc-panel';
-    panel.className = 'bg-slate-950 border border-violet-500/40 rounded-2xl p-3 space-y-3';
+    aiDocSession += 1; aiStopCamera();
+    aiDocState = { session: aiDocSession, dataUri: '', docType: 'CNI', side: 'RECTO', result: null, rawText: '', pages: { RECTO: null, VERSO: null } };
+    const panel = document.createElement('div'); panel.id = 'pro-ai-doc-panel'; panel.className = 'bg-slate-950 border border-violet-500/40 rounded-2xl p-3 space-y-3';
     panel.innerHTML = `
-      <div class="flex items-center justify-between gap-2">
-        <span class="text-xs font-black text-violet-300 flex items-center gap-1.5"><i data-lucide="scan-line" class="w-4 h-4"></i> Assistant IA des pièces d’identité</span>
-        <span class="px-2 py-0.5 rounded-full bg-violet-500/15 text-[9px] font-black text-violet-300">LOCAL</span>
-      </div>
-      <p class="text-[10px] text-slate-400 leading-relaxed">Sur demande de l’agent : capturez une pièce, lancez l’OCR local, contrôlez le texte puis validez avant de remplir les champs. Aucune image n’est envoyée à un serveur.</p>
-      <div class="grid grid-cols-2 gap-2">
-        <div><label class="block text-[10px] font-bold text-slate-400 mb-1">Type de document</label><select id="ai-doc-type" onchange="if(aiDocState)aiDocState.docType=this.value" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-2 py-2 text-xs text-white">${['CNI', 'Passeport', 'Permis de conduire', 'Carte de séjour', 'Carte consulaire', 'Acte de naissance'].map(type => `<option value="${type}">${type}</option>`).join('')}</select></div>
-        <div><label class="block text-[10px] font-bold text-slate-400 mb-1">Côté de la capture</label><select id="ai-doc-side" onchange="if(aiDocState)aiDocState.side=this.value" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-2 py-2 text-xs text-white"><option value="RECTO">Recto</option><option value="VERSO">Verso</option></select></div>
-      </div>
+      <div class="flex items-center justify-between gap-2"><span class="text-xs font-black text-violet-300 flex items-center gap-1.5"><i data-lucide="scan-line" class="w-4 h-4"></i> Assistant IA intelligent des documents</span><span class="px-2 py-0.5 rounded-full bg-violet-500/15 text-[9px] font-black text-violet-300">LOCAL</span></div>
+      <p class="text-[10px] text-slate-400 leading-relaxed">Capturez le recto et le verso. L’image est redressée si nécessaire, recadrée et optimisée, puis lue localement. Les champs fiables sont remplis automatiquement ; les champs incertains restent à vérifier.</p>
+      <div class="grid grid-cols-2 gap-2"><div><label class="block text-[10px] font-bold text-slate-400 mb-1">Type de document</label><select id="ai-doc-type" onchange="if(aiDocState)aiDocState.docType=this.value" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-2 py-2 text-xs text-white">${['CNI', 'Passeport', 'Permis de conduire', 'Carte de séjour', 'Carte consulaire', 'Acte de naissance'].map(type => `<option value="${type}">${type}</option>`).join('')}</select></div><div><label class="block text-[10px] font-bold text-slate-400 mb-1">Côté à capturer</label><select id="ai-doc-side" onchange="if(aiDocState){aiDocState.side=this.value;aiRenderDocumentPages()}" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-2 py-2 text-xs text-white"><option value="RECTO">Recto</option><option value="VERSO">Verso</option></select></div></div>
+      <div id="ai-doc-pages" class="grid grid-cols-2 gap-2"></div>
       <div class="flex flex-wrap gap-2">
         <label class="cursor-pointer px-3 py-2 rounded-xl bg-slate-800 text-[11px] font-bold text-white">Galerie<input id="ai-doc-file" type="file" accept="image/*" onchange="handleAiDocumentFile(event)" class="hidden" /></label>
-        <label class="cursor-pointer px-3 py-2 rounded-xl bg-slate-800 text-[11px] font-bold text-white">Caméra<input id="ai-doc-camera" type="file" accept="image/*" capture="environment" onchange="handleAiDocumentFile(event)" class="hidden" /></label>
-        <button id="ai-doc-run" type="button" disabled onclick="runAiDocumentExtraction()" class="px-3 py-2 rounded-xl bg-violet-500 disabled:opacity-40 text-[11px] font-black text-white">Extraire les informations</button>
+        <button type="button" onclick="aiOpenCamera()" class="px-3 py-2 rounded-xl bg-slate-800 text-[11px] font-bold text-white">Caméra</button>
+        <label class="cursor-pointer px-3 py-2 rounded-xl bg-slate-800 text-[11px] font-bold text-white">Caméra fichier<input id="ai-doc-camera" type="file" accept="image/*" capture="environment" onchange="handleAiDocumentFile(event)" class="hidden" /></label>
+        <button type="button" onclick="aiRotateCurrentDocument()" class="px-3 py-2 rounded-xl bg-slate-800 text-[11px] font-bold text-white">Pivoter</button>
+        <button id="ai-doc-run" type="button" disabled onclick="runAiDocumentExtraction()" class="px-3 py-2 rounded-xl bg-violet-500 disabled:opacity-40 text-[11px] font-black text-white">Analyser recto + verso</button>
       </div>
-      <img id="ai-doc-preview" alt="Aperçu du document" class="hidden w-full max-h-52 object-contain rounded-xl bg-slate-900 border border-slate-800" />
+      <img id="ai-doc-preview" alt="Aperçu du document optimisé" class="hidden w-full max-h-52 object-contain rounded-xl bg-slate-900 border border-slate-800" />
       <p id="ai-doc-status" class="ai-doc-status text-slate-400" role="status" aria-live="polite"></p>
       <div id="ai-doc-result" class="hidden space-y-3">
+        <p id="ai-doc-field-summary" class="text-[11px] text-emerald-300"></p>
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
           <div><label class="block text-[10px] font-bold text-slate-400 mb-1">Nom extrait</label><input id="ai-last-name" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 text-xs text-white" /></div>
           <div><label class="block text-[10px] font-bold text-slate-400 mb-1">Prénom(s) extrait(s)</label><input id="ai-first-name" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 text-xs text-white" /></div>
@@ -7481,26 +7939,24 @@ Based on jsqrencode | (C) 2010 tz@execpc.com | GPL v3 License
           <div><label class="block text-[10px] font-bold text-slate-400 mb-1">Date d’expiration</label><input id="ai-expiry-date" type="date" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 text-xs text-white" /></div>
         </div>
         <details><summary class="text-[11px] font-bold text-sky-300 cursor-pointer">Consulter le texte OCR brut</summary><pre id="ai-doc-raw" class="mt-2 p-2 rounded-lg bg-slate-900"></pre></details>
-        <label class="flex items-start gap-2 text-[11px] text-slate-300 cursor-pointer"><input id="ai-doc-confirmed" type="checkbox" class="mt-0.5 accent-violet-400" /><span>J’ai vérifié les informations extraites et j’autorise leur application aux champs du formulaire.</span></label>
-        <button id="ai-doc-apply" type="button" disabled onclick="aiApplyDocumentResult()" class="w-full px-3 py-2 rounded-xl bg-emerald-500 disabled:opacity-40 text-[11px] font-black text-slate-950">Appliquer après validation de l’agent</button>
+        <label class="flex items-start gap-2 text-[11px] text-slate-300 cursor-pointer"><input id="ai-doc-confirmed" type="checkbox" class="mt-0.5 accent-violet-400" /><span>Je vérifie les informations et autorise l’application complète des champs.</span></label>
+        <button id="ai-doc-apply" type="button" disabled onclick="aiApplyDocumentResult()" class="w-full px-3 py-2 rounded-xl bg-emerald-500 disabled:opacity-40 text-[11px] font-black text-slate-950">Appliquer les champs à vérifier</button>
       </div>`;
-    const submit = form.querySelector('button[type="submit"]');
-    const actions = submit ? submit.parentElement : null;
+    const submit = form.querySelector('button[type="submit"]'), actions = submit ? submit.parentElement : null;
     form.insertBefore(panel, actions || null);
+    aiRenderDocumentPages();
     if (window.lucide && lucide.createIcons) lucide.createIcons({ root: panel });
   }
   function setupAiDocumentObserver() {
-    const box = document.getElementById('modal-box');
-    if (!box) return;
+    const box = document.getElementById('modal-box'); if (!box) return;
     const observer = new MutationObserver(() => {
-      const form = box.querySelector('form');
-      if (!form || form.querySelector('#pro-ai-doc-panel')) return;
+      const form = box.querySelector('form'); if (!form || form.querySelector('#pro-ai-doc-panel')) return;
       if (form.querySelector('#f-emp-last') || form.querySelector('#c-nat')) enhanceAiDocumentPanel(form);
     });
     observer.observe(box, { childList: true, subtree: true });
   }
   setupAiDocumentObserver();
-  window.addEventListener('beforeunload', () => { if (aiOcrWorker) aiOcrWorker.terminate(); });
+  window.addEventListener('beforeunload', () => { aiStopCamera(); if (aiOcrWorker) aiOcrWorker.terminate(); });
   </script>
 
 </body>
